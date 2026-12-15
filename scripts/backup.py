@@ -2,7 +2,7 @@
 
     uv run python scripts/backup.py snapshot  OUT.db            # konsistente Kopie der laufenden DB (SQLite-Backup-API)
     uv run python scripts/backup.py verify    FILE.db[.gz] [--expect-gigs N]
-    uv run python scripts/backup.py export-csv OUTDIR [--public] # gigs.csv, posten.csv, musiker.csv
+    uv run python scripts/backup.py export-csv OUTDIR [--public] # gigs.csv, posten.csv, zusagen.csv, musiker.csv
     uv run python scripts/backup.py notify    "Betreff" "Text"   # Mail über SMTP-Config (BANDMANAGER_MAIL_CONFIG)
 
 `--public` lässt musiker.csv und alle Kontaktdaten/IBAN weg – für eine unverschlüsselte Ablage.
@@ -45,7 +45,7 @@ def _open_ro(path: Path) -> sqlite3.Connection:
 
 def _counts(conn: sqlite3.Connection) -> dict:
     return {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-            for t in ("gigs", "variants", "line_items", "musicians", "events")}
+            for t in ("gigs", "variants", "line_items", "musicians", "events", "availability", "gig_tasks")}
 
 
 def cmd_snapshot(out: Path) -> dict:
@@ -80,23 +80,32 @@ def cmd_verify(path: Path, expect_gigs: int | None = None) -> dict:
     return result
 
 
+AV_TEXT = {"pending": "schwebend", "yes": "zugesagt", "maybe": "mit Vorbehalt", "no": "kann nicht"}
+
+
 def cmd_export_csv(outdir: Path, public: bool) -> dict:
     outdir.mkdir(parents=True, exist_ok=True)
     conn = db.connect()
     try:
         gigs = conn.execute("""
-            SELECT g.id, g.title, g.date, g.venue, g.status, g.notes, v.name AS variant, v.fee,
+            SELECT g.*, v.name AS variant, v.fee,
                    (SELECT COALESCE(SUM(amount),0) FROM line_items WHERE variant_id = v.id AND kind='musician') AS musicians_total,
                    (SELECT COALESCE(SUM(amount),0) FROM line_items WHERE variant_id = v.id AND kind='cost') AS costs_total
             FROM gigs g JOIN variants v ON v.id = g.active_variant_id
             ORDER BY COALESCE(g.date, g.created_at) DESC""").fetchall()
         with open(outdir / "gigs.csv", "w", newline="", encoding="utf-8-sig") as f:
             w = csv.writer(f, delimiter=";")
-            w.writerow(["gig_id", "titel", "datum", "ort", "status", "variante", "gage_netto", "summe_musiker", "summe_kosten", "rest", "notizen"])
+            # Kontaktdaten des Veranstalters nur im verschlüsselten Export
+            contact = [] if public else ["ansprechpartner", "kontakt_mail", "kontakt_telefon", "veranstalter"]
+            w.writerow(["gig_id", "titel", "datum", "ort", "status", "variante", "gage_netto", "summe_musiker", "summe_kosten", "rest",
+                        "termin_hinweis", "herkunft", "naechster_schritt", "wiedervorlage", "absagegrund", "spielzeit", "aufbau",
+                        "technik", *contact, "notizen"])
             for g in gigs:
+                cvals = [] if public else [g["contact_name"], g["contact_email"], g["contact_phone"], g["organizer"].replace("\n", " ")]
                 w.writerow([g["id"], g["title"], g["date"] or "", g["venue"], g["status"], g["variant"], g["fee"],
                             g["musicians_total"], g["costs_total"], g["fee"] - g["musicians_total"] - g["costs_total"],
-                            g["notes"].replace("\n", " ")])
+                            g["date_note"], g["source"], g["next_step"], g["follow_up"] or "", g["cancel_reason"],
+                            g["set_time"], g["load_in"], g["tech"], *cvals, g["notes"].replace("\n", " ")])
 
         items = conn.execute("""
             SELECT g.id AS gig_id, g.title, g.date, v.name AS variant, (v.id = g.active_variant_id) AS active,
@@ -113,7 +122,17 @@ def cmd_export_csv(outdir: Path, public: bool) -> dict:
                             "Musiker" if it["kind"] == "musician" else "Kosten", it["role"], it["musician"] or it["label"],
                             it["amount"], FLAG_TEXT[it["info"]], FLAG_TEXT[it["invoice"]], FLAG_TEXT[it["paid"]], it["note"]])
 
-        written = ["gigs.csv", "posten.csv"]
+        av = conn.execute("""
+            SELECT g.id AS gig_id, g.title, g.date, m.name, a.status, a.note, a.updated_at
+            FROM availability a JOIN gigs g ON g.id = a.gig_id JOIN musicians m ON m.id = a.musician_id
+            ORDER BY COALESCE(g.date, g.created_at) DESC, m.name""").fetchall()
+        with open(outdir / "zusagen.csv", "w", newline="", encoding="utf-8-sig") as f:
+            w = csv.writer(f, delimiter=";")
+            w.writerow(["gig_id", "gig", "datum", "wer", "status", "notiz", "geaendert"])
+            for a in av:
+                w.writerow([a["gig_id"], a["title"], a["date"] or "", a["name"], AV_TEXT[a["status"]], a["note"], a["updated_at"]])
+
+        written = ["gigs.csv", "posten.csv", "zusagen.csv"]
         if not public:
             rows = conn.execute("SELECT * FROM musicians ORDER BY name COLLATE NOCASE").fetchall()
             with open(outdir / "musiker.csv", "w", newline="", encoding="utf-8-sig") as f:

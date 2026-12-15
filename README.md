@@ -12,9 +12,17 @@ It replaces the spreadsheet with one sheet per gig that many bandleaders keep.
 
 ## What it does
 
-- **Gigs** – one record per show with date, venue, status
-  (`vorlage` template · `angebot` quote · `bestaetigt` confirmed · `abgerechnet` settled · `abgesagt` cancelled)
-  and the net fee the promoter pays.
+- **Three phases** – every gig lives in one of them, the sidebar is split accordingly:
+  - *Planung* (pipeline): `bewerbung` application sent · `anfrage` inquiry, our move ·
+    `angebot` quote sent. Tracks contact, organiser, source, next step and a
+    follow-up date; overdue follow-ups are flagged.
+  - *Durchführung*: `bestaetigt` booked – a checklist for preparation
+    (contract, tech, rider, schedule …) and, once the date has passed, settlement.
+  - *Archiv*: `abgerechnet` settled · `abgesagt` cancelled (with reason and an
+    optional follow-up date for next season), grouped by year.
+- **Availability** – per gig and person: pending / yes / maybe / no, plus a note.
+  Everyone in the line-up is asked by default; stand-ins can be asked without
+  being budgeted yet. Each change is logged.
 - **Budget lines** – musicians (role, person, amount) and side costs (PA, lights,
   photographer, band fund …). The remainder (*Übrig*) updates live and turns red
   when you overspend.
@@ -30,9 +38,9 @@ It replaces the spreadsheet with one sheet per gig that many bandleaders keep.
   the leftover amounts.
 - **PWA** – installable on iPhone/iPad (“Add to Home Screen”), responsive
   sidebar-on-tablet / tab-bar-on-phone layout, dark mode.
-- **MCP server** – 14 tools so an assistant (Claude, ChatGPT, …) can create
-  gigs, build a line-up line by line, tick checkmarks, list open payments and
-  draft reminder messages to musicians.
+- **MCP server** – 19 tools so an assistant (Claude, ChatGPT, …) can create
+  gigs, build a line-up line by line, record who said yes, tick checkmarks,
+  list open payments and draft reminder messages to musicians.
 
 All amounts are **net, whole euros** – the app deliberately stays out of VAT,
 because in a typical band some musicians charge VAT and some don't.
@@ -114,13 +122,16 @@ Point any MCP client at `http://127.0.0.1:8019/mcp` with
 
 | Tool | Purpose |
 |---|---|
-| `list_gigs`, `get_gig`, `stats` | Read: overview, one gig with every line and checkmark, per-year figures |
+| `list_gigs`, `get_gig`, `stats` | Read: overview (filter by phase), one gig with every line, availability and checklist, per-year figures |
+| `pipeline` | Planning phase at a glance: overdue follow-ups, next steps, availability |
+| `availability`, `set_availability`, `record_poll` | Who said yes / maybe / no; record one answer or a whole poll at once |
+| `checklist` | Show or tick preparation / settlement tasks |
 | `open_payments` | Who still needs to be paid (optionally for one gig) |
 | `list_musicians`, `upsert_musician` | People and their default fee / contact data |
 | `create_gig`, `update_gig` | New gig (optionally from a template or an earlier gig), header changes |
 | `set_line`, `remove_line` | Build the line-up: “Bass Ben 190”, “PA 700 as cost” |
 | `mark` | Tick *info* / *invoice* / *paid* for a person, a role, or everyone |
-| `reminder_targets`, `log_reminder` | Who to nudge for missing invoices, with contact data and a draft text; log that it was sent |
+| `reminder_targets`, `log_reminder` | Who to nudge (missing invoices, or no answer yet for a gig), with contact data and a draft text; log that it was sent |
 | `gig_history` | Audit trail of checkmarks and reminders |
 
 Gigs can be addressed by id or by title, optionally with a year

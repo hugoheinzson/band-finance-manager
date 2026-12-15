@@ -45,7 +45,11 @@ mcp = FastMCP(
         "Jeder Posten hat drei Häkchen: info (Musiker über Gage informiert), invoice (Rechnung liegt vor), "
         "paid (überwiesen) – jeweils open/done/na. Gigs lassen sich per id oder Titel (+ Jahr) ansprechen. "
         "Musiker mit Flag „Hauptbesetzung“ sind die Standardbesetzung: create_gig(lineup='core') plant sie "
-        "automatisch mit Rolle und Standardgage ein; list_musicians zeigt, wer dazugehört."
+        "automatisch mit Rolle und Standardgage ein; list_musicians zeigt, wer dazugehört. "
+        "Jeder Gig durchläuft drei Phasen: PLANUNG (Status bewerbung → anfrage → angebot; mit Kontakt, nächstem "
+        "Schritt und Wiedervorlage – Überblick mit pipeline), DURCHFÜHRUNG (bestaetigt; Checkliste mit checklist, "
+        "nach dem Gig Abrechnung) und ARCHIV (abgerechnet | abgesagt). Zu- und Absagen der Musiker pro Gig: "
+        "set_availability / record_poll schreiben, availability zeigt, wer noch fehlt."
     ),
     middleware=[BearerAuth()],
 )
@@ -67,18 +71,117 @@ def _flag(v: str) -> str:
     return {"done": "✓", "open": "·", "na": "–"}[v]
 
 
+STATUS_LABEL = {"vorlage": "Vorlage", "bewerbung": "Bewerbung raus", "anfrage": "Anfrage – wir sind dran",
+                "angebot": "Angebot raus", "bestaetigt": "bestätigt", "abgerechnet": "abgerechnet", "abgesagt": "abgesagt"}
+PHASE_LABEL = {"planung": "Planung", "durchfuehrung": "Durchführung", "archiv": "Archiv", "vorlage": "Vorlage"}
+AV_ICON = {"yes": "✅", "maybe": "⚠️", "pending": "⏳", "no": "❌"}
+AV_LABEL = {"yes": "zugesagt", "maybe": "mit Vorbehalt", "pending": "schwebend", "no": "kann nicht"}
+_AV_WORDS = {
+    "yes": ("yes", "ja", "zugesagt", "zusage", "kann", "dabei", "✅", "ok"),
+    "maybe": ("maybe", "vorbehalt", "mit vorbehalt", "vielleicht", "unsicher", "⚠️", "⚠"),
+    "pending": ("pending", "schwebend", "offen", "keine antwort", "angefragt", "⏳", "?"),
+    "no": ("no", "nein", "kann nicht", "kann_nicht", "abgesagt", "absage", "❌"),
+}
+
+
+def _av_status(v: str) -> str:
+    q = v.strip().lower()
+    for k, words in _AV_WORDS.items():
+        if q in words:
+            return k
+    raise ToolError(f"Status {v!r} unbekannt – zugesagt | vorbehalt | schwebend | kann_nicht")
+
+
+def _d(iso: str | None) -> str:
+    return date.fromisoformat(iso).strftime("%d.%m.%Y") if iso else ""
+
+
+def _when(g: dict) -> str:
+    return _d(g["date"]) or (g.get("date_note") or "Termin offen")
+
+
+def _av_short(s: dict) -> str:
+    if not s["planned"] and not s["extra"]:
+        return "Besetzung noch nicht angefragt"
+    out = f"Besetzung {s['yes']}/{s['planned']} ✅"
+    out += "".join(f" · {s[k]} {AV_ICON[k]}" for k in ("maybe", "pending", "no") if s[k])
+    out += f" · {s['open_slots']} Platz unbesetzt" if s.get("open_slots") else ""
+    return out + (f" · +{s['extra']} angefragt" if s["extra"] else "")
+
+
 def _gig_line(g: dict) -> str:
     t = g["totals"]
-    st = {"vorlage": "Vorlage", "angebot": "Angebot", "bestaetigt": "bestätigt", "abgerechnet": "abgerechnet", "abgesagt": "abgesagt"}[g["status"]]
-    prog = "" if g["status"] in ("vorlage", "angebot") else f" · bezahlt {t['paid_done']}/{t['items']}"
-    return f"[{g['id']}] {g['date'] or '—'} {g['title']} ({st}) · Gage {_eur(t['fee'])} · Rest {_eur(t['rest'])}{prog}"
+    st = STATUS_LABEL.get(g["status"], g["status"])
+    base = f"[{g['id']}] {_when(g)} {g['title']} ({st})"
+    if g["phase"] == "planung":
+        parts = [f"Gage {_eur(t['fee'])}" if t["fee"] else "", _av_short(g["availability_summary"])]
+        if g["next_step"]:
+            parts.append(f"Nächster Schritt: {g['next_step']}")
+        if g["follow_up"]:
+            due = g["follow_up"] <= date.today().isoformat()
+            parts.append(("⏰ FÄLLIG " if due else "Wiedervorlage ") + _d(g["follow_up"]))
+        return base + "".join(f" · {p}" for p in parts if p)
+    if g["phase"] == "durchfuehrung":
+        ts = g["tasks_summary"]
+        if g["stage"] == "vorbereitung":
+            extra = f"{_av_short(g['availability_summary'])} · Checkliste {ts['vorbereitung']['done']}/{ts['vorbereitung']['total']}"
+        else:
+            extra = (f"ABRECHNUNG · bezahlt {t['paid_done']}/{t['items']} · Checkliste Abrechnung "
+                     f"{ts['abrechnung']['done']}/{ts['abrechnung']['total']}")
+        return f"{base} · Gage {_eur(t['fee'])} · Rest {_eur(t['rest'])} · {extra}"
+    if g["status"] == "abgesagt":
+        reason = f" · Grund: {g['cancel_reason']}" if g["cancel_reason"] else ""
+        wv = f" · Wiedervorlage {_d(g['follow_up'])}" if g["follow_up"] else ""
+        return f"{base}{reason}{wv}"
+    prog = "" if g["status"] == "vorlage" else f" · bezahlt {t['paid_done']}/{t['items']}"
+    return f"{base} · Gage {_eur(t['fee'])} · Rest {_eur(t['rest'])}{prog}"
+
+
+_FIELD_LABELS = (("date_note", "Termin"), ("organizer", "Veranstalter"), ("contact_name", "Kontakt"),
+                 ("contact_email", "Mail"), ("contact_phone", "Telefon"), ("source", "Herkunft"),
+                 ("set_time", "Spielzeit"), ("load_in", "Aufbau"), ("tech", "Technik"),
+                 ("next_step", "Nächster Schritt"), ("follow_up", "Wiedervorlage"),
+                 ("cancel_reason", "Absagegrund"), ("doc_url", "Dossier"))
+
+
+def _availability_block(g: dict) -> list[str]:
+    rows = g["availability"]
+    if not rows:
+        return ["Zu-/Absagen: noch niemand eingeplant oder angefragt."]
+    out = [f"**Zu-/Absagen** – {_av_short(g['availability_summary'])}"]
+    for r in rows:
+        extra = "" if r["planned"] else " (angefragt, nicht eingeplant)"
+        when = f" · {r['updated_at'][:10]}" if r["updated_at"] else ""
+        note = f" – {r['note']}" if r["note"] else ""
+        out.append(f"- {AV_ICON[r['status']]} {r['name']} ({r['role'] or '?'}){extra}: {AV_LABEL[r['status']]}{when}{note}")
+    return out
+
+
+def _tasks_block(g: dict) -> list[str]:
+    if not g["tasks"]:
+        return []
+    out = ["**Checkliste**"]
+    for ph, label in (("vorbereitung", "Vorbereitung"), ("abrechnung", "Abrechnung")):
+        ts = [t for t in g["tasks"] if t["phase"] == ph]
+        if ts:
+            out.append(f"{label}: " + " · ".join(f"{'☑' if t['done'] else '☐'} {t['label']}" for t in ts))
+    return out
 
 
 def _gig_detail(g: dict) -> str:
     active = next(v for v in g["variants"] if v["id"] == g["active_variant_id"])
     t = active["totals"]
-    lines = [
-        f"**{g['title']}** (id {g['id']}) — {g['status']} · {g['date'] or 'ohne Datum'}" + (f" · {g['venue']}" if g["venue"] else ""),
+    head = f"**{g['title']}** (id {g['id']}) — {PHASE_LABEL[g['phase']]} · {STATUS_LABEL.get(g['status'], g['status'])}"
+    head += f" · {_d(g['date']) or 'ohne Datum'}" + (f" · {g['venue']}" if g["venue"] else "")
+    lines = [head]
+    for k, label in _FIELD_LABELS:
+        if g.get(k):
+            lines.append(f"{label}: {_d(g[k]) if k == 'follow_up' else g[k]}")
+    lines += ["", *_availability_block(g)]
+    if g["tasks"]:
+        lines += ["", *_tasks_block(g)]
+    lines += [
+        "",
         f"Variante „{active['name']}“: Gage {_eur(t['fee'])} · Musiker {_eur(t['musicians'])} · Kosten {_eur(t['costs'])} · **Rest {_eur(t['rest'])}**",
         f"Status: informiert {t['info_done']}/{t['items']} · Rechnung {t['invoice_done']}/{t['items']} · bezahlt {t['paid_done']}/{t['items']}",
         "",
@@ -102,14 +205,15 @@ def _gig_detail(g: dict) -> str:
 
 
 @mcp.tool
-def list_gigs(year: int | None = None, status: str = "") -> str:
-    """Alle Gigs im Überblick (neueste zuerst) mit Gage, Rest und Auszahlungsstand.
+def list_gigs(year: int | None = None, status: str = "", phase: str = "") -> str:
+    """Alle Gigs im Überblick (neueste zuerst) mit Gage, Rest und Auszahlungsstand bzw. Planungsstand.
 
     Args:
         year: Nur dieses Jahr.
-        status: Nur dieser Status – vorlage | angebot | bestaetigt | abgerechnet | abgesagt. Leer = alle.
+        status: Nur dieser Status – bewerbung | anfrage | angebot | bestaetigt | abgerechnet | abgesagt | vorlage. Leer = alle.
+        phase: Nur diese Phase – planung | durchfuehrung | archiv | vorlage. Leer = alle.
     """
-    rows = _svc(service.list_gigs, year=year, status=status or None)
+    rows = _svc(service.list_gigs, year=year, status=status or None, phase=phase or None)
     if not rows:
         return "Keine Gigs gefunden."
     return "\n".join(_gig_line(g) for g in rows)
@@ -192,21 +296,34 @@ def stats() -> str:
 
 
 @mcp.tool
-def create_gig(title: str, fee: int, date_iso: str = "", venue: str = "", status: str = "angebot",
-               template: str = "", lineup: str = "core", notes: str = "") -> str:
-    """Neuen Gig anlegen. Ohne weitere Angabe wird die **Hauptbesetzung** eingeplant (alle Musiker mit
-    Flag „Hauptbesetzung", je mit Rolle und Standardgage) – alternativ aus einer Vorlage / einem früheren Gig.
+def create_gig(title: str, fee: int = 0, date_iso: str = "", venue: str = "", status: str = "anfrage",
+               template: str = "", lineup: str = "core", notes: str = "", date_note: str = "",
+               contact_name: str = "", contact_email: str = "", contact_phone: str = "", organizer: str = "",
+               source: str = "", next_step: str = "", follow_up_iso: str = "", doc_url: str = "") -> str:
+    """Neuen Gig anlegen – auch schon eine Bewerbung oder Anfrage (Planungsphase). Ohne weitere Angabe wird die
+    **Hauptbesetzung** eingeplant (alle Musiker mit Flag „Hauptbesetzung", je mit Rolle und Standardgage) – ihre
+    Zusagen stehen dann auf „schwebend". Alternativ aus einer Vorlage / einem früheren Gig.
 
     Args:
         title: Name des Gigs, z. B. "Weinfest Hillside".
-        fee: Gage netto in Euro (was der Veranstalter zahlt).
+        fee: Gage netto in Euro (was der Veranstalter zahlt bzw. was wir anbieten). 0 = noch offen.
         date_iso: Datum yyyy-mm-dd, leer wenn noch unbekannt.
         venue: Ort/Art, z. B. "Stadtfest", "Hochzeit".
-        status: angebot (Default) | bestaetigt | vorlage.
+        status: bewerbung (wir haben uns beworben) | anfrage (Default: Veranstalter fragt, wir sind dran) |
+            angebot (Angebot raus) | bestaetigt (fest gebucht → Durchführung mit Checkliste) | vorlage.
         template: Vorlage per id oder Titel, z. B. "Kleine Besetzung" – oder ein früherer Gig ("Sommerfest 2025"),
             dessen Besetzung übernommen werden soll. Hat Vorrang vor lineup.
-        lineup: "core" (Default) = Hauptbesetzung einplanen · "" = leerer Gig ohne Posten.
+        lineup: "core" (Default) = Hauptbesetzung einplanen · "" = ohne Posten (z. B. Bewerbung ohne Termin).
         notes: Freitext.
+        date_note: Unscharfer Termin, z. B. "Fest 26.–30.05., Tag offen".
+        contact_name: Ansprechpartner beim Veranstalter.
+        contact_email: Dessen Mail.
+        contact_phone: Dessen Telefon.
+        organizer: Veranstalter / Vertragspartner mit Adresse.
+        source: Woher kommt der Gig – "Bewerbung", "Anfrage per Mail", "Empfehlung über Ben" …
+        next_step: Was als Nächstes zu tun ist, z. B. "Angebot schicken".
+        follow_up_iso: Wiedervorlage yyyy-mm-dd (dann taucht der Gig in pipeline als fällig auf).
+        doc_url: Link zum ausführlichen Dossier (z. B. Notizbuch-Seite).
     """
     template_id = _svc(service.find_gig, template)["id"] if template.strip() else None
     hint = ""
@@ -215,26 +332,56 @@ def create_gig(title: str, fee: int, date_iso: str = "", venue: str = "", status
                            "Mit upsert_musician(name, is_core=true) markieren, dann plant create_gig automatisch."
     g = _svc(service.create_gig, {"title": title, "fee": fee, "date": date_iso or None, "venue": venue,
                                   "status": status, "notes": notes, "template_gig_id": template_id,
-                                  "lineup": "" if template_id else lineup})
+                                  "lineup": "" if template_id else lineup, "date_note": date_note,
+                                  "contact_name": contact_name, "contact_email": contact_email,
+                                  "contact_phone": contact_phone, "organizer": organizer, "source": source,
+                                  "next_step": next_step, "follow_up": follow_up_iso or None, "doc_url": doc_url})
     return "Gig angelegt.\n\n" + _gig_detail(g) + hint
 
 
 @mcp.tool
 def update_gig(gig: str, title: str = "", date_iso: str = "", venue: str = "", status: str = "",
-               fee: int | None = None, notes: str = "") -> str:
-    """Gig-Kopfdaten ändern: Titel, Datum, Ort, Status oder die Gage der aktiven Variante. Leere Felder bleiben unverändert.
+               fee: int | None = None, notes: str = "", date_note: str = "", contact_name: str = "",
+               contact_email: str = "", contact_phone: str = "", organizer: str = "", source: str = "",
+               next_step: str = "", follow_up_iso: str = "", doc_url: str = "", cancel_reason: str = "",
+               set_time: str = "", load_in: str = "", tech: str = "") -> str:
+    """Gig-Daten ändern: Kopf (Titel, Datum, Ort, Status, Gage der aktiven Variante), Planungsstand (Kontakt,
+    nächster Schritt, Wiedervorlage) und Rahmen vor Ort (Spielzeit, Aufbau, Technik).
+    Leere Felder bleiben unverändert; "-" löscht ein Textfeld bzw. das Datum.
+
+    Status-Wechsel = Phasen-Wechsel: bestaetigt legt die Standard-Checkliste an; abgesagt → Archiv
+    (cancel_reason angeben, ggf. follow_up_iso für einen neuen Anlauf im nächsten Jahr).
 
     Args:
         gig: Gig-id oder Titel (+ Jahr).
         title: Neuer Titel.
         date_iso: Neues Datum yyyy-mm-dd.
         venue: Neuer Ort.
-        status: vorlage | angebot | bestaetigt | abgerechnet | abgesagt.
+        status: bewerbung | anfrage | angebot | bestaetigt | abgerechnet | abgesagt | vorlage.
         fee: Neue Gage netto (aktive Variante).
         notes: Notizen (ersetzt den bisherigen Text).
+        date_note: Unscharfer Termin, z. B. "Fest 26.–30.05., Tag offen".
+        contact_name: Ansprechpartner.
+        contact_email: Mail des Ansprechpartners.
+        contact_phone: Telefon des Ansprechpartners.
+        organizer: Veranstalter / Vertragspartner mit Adresse.
+        source: Woher kommt der Gig.
+        next_step: Was als Nächstes zu tun ist.
+        follow_up_iso: Wiedervorlage yyyy-mm-dd.
+        doc_url: Link zum Dossier.
+        cancel_reason: Warum abgesagt (bei status=abgesagt).
+        set_time: Spielzeit, z. B. "19:00–23:00".
+        load_in: Aufbau/Soundcheck, z. B. "Aufbau ab 17:00, Soundcheck 15 min".
+        tech: Wer stellt PA/Licht/Bühne/FOH.
     """
     g = _svc(service.find_gig, gig)
-    patch = {k: v for k, v in {"title": title, "date": date_iso, "venue": venue, "status": status, "notes": notes}.items() if v}
+    fields = {"title": title, "date": date_iso, "venue": venue, "status": status, "notes": notes,
+              "date_note": date_note, "contact_name": contact_name, "contact_email": contact_email,
+              "contact_phone": contact_phone, "organizer": organizer, "source": source, "next_step": next_step,
+              "follow_up": follow_up_iso, "doc_url": doc_url, "cancel_reason": cancel_reason,
+              "set_time": set_time, "load_in": load_in, "tech": tech}
+    patch = {k: (None if k in ("date", "follow_up") else "") if v.strip() == "-" else v
+             for k, v in fields.items() if v and not (k in ("title", "status") and v.strip() == "-")}
     if patch:
         g = _svc(service.update_gig, g["id"], patch)
     if fee is not None:
@@ -392,11 +539,14 @@ def reminder_targets(gig: str, what: str = "invoice") -> str:
 
     Args:
         gig: Gig-id oder Titel (+ Jahr).
-        what: invoice = Rechnung fehlt noch (Default) · info = noch nicht über Gage informiert.
+        what: invoice = Rechnung fehlt noch (Default) · info = noch nicht über Gage informiert ·
+            availability = hat noch nicht zu- oder abgesagt (schwebend).
     """
-    if what not in ("invoice", "info"):
-        raise ToolError("what muss invoice oder info sein")
+    if what not in ("invoice", "info", "availability"):
+        raise ToolError("what muss invoice, info oder availability sein")
     g = _svc(service.find_gig, gig)
+    if what == "availability":
+        return _availability_targets(g)
     active = next(v for v in g["variants"] if v["id"] == g["active_variant_id"])
     targets = [it for it in active["items"] if it["kind"] == "musician" and it["amount"] > 0 and it[what] == "open" and it["musician_id"]]
     if not targets:
@@ -418,6 +568,22 @@ def reminder_targets(gig: str, what: str = "invoice") -> str:
     return "\n".join(out)
 
 
+def _availability_targets(g: dict) -> str:
+    rows = [r for r in g["availability"] if r["status"] == "pending" and not r["is_self"]]
+    if not rows:
+        return f"Niemand offen – bei {g['title']} haben alle geantwortet."
+    sign = f" {SENDER_NAME}" if SENDER_NAME else ""
+    when = _when(g)
+    out = [f"**{g['title']}** ({when}) – {len(rows)} Personen ohne Rückmeldung:", ""]
+    for r in rows:
+        contact = " · ".join(f"{k}: {v}" for k, v in (("Mail", r["email"]), ("Tel", r["phone"])) if v) or "KEINE Kontaktdaten hinterlegt"
+        text = (f"Hi {r['name']}, kannst du am {when} bei {g['title']} ({r['role'] or 'dabei sein'})? "
+                f"Gib mir bitte kurz Bescheid – ja, nein oder mit Vorbehalt. Danke!{sign}")
+        out.append(f"- **{r['name']}** ({r['role'] or '?'}) · {contact}\n  Vorschlag: „{text}“")
+    out += ["", "Nach dem Versand log_reminder(gig, who, channel) aufrufen; Antworten mit set_availability eintragen."]
+    return "\n".join(out)
+
+
 @mcp.tool
 def log_reminder(gig: str, who: str, channel: str, mark_informed: bool = False) -> str:
     """Protokolliert, dass eine Erinnerung verschickt wurde (nach dem Versand über einen anderen Konnektor).
@@ -433,7 +599,11 @@ def log_reminder(gig: str, who: str, channel: str, mark_informed: bool = False) 
     q = who.strip().lower()
     it = next((i for i in active["items"] if str(i["id"]) == q or (i["musician_name"] or "").lower() == q), None)
     if it is None:
-        raise ToolError(f"Kein Posten passt zu {who!r} in {g['title']}.")
+        r = next((r for r in g["availability"] if r["name"].lower() == q), None)
+        if r is None:
+            raise ToolError(f"Kein Posten passt zu {who!r} in {g['title']}.")
+        _svc(service.log_event, g["id"], None, "reminder", f"{r['name']} per {channel} erinnert")
+        return f"Protokolliert: {r['name']} per {channel} erinnert"
     _svc(service.log_event, g["id"], it["id"], "reminder", f"{it['musician_name'] or it['role']} per {channel} erinnert")
     if mark_informed:
         _svc(service.update_item, it["id"], {"info": "done"})
@@ -452,3 +622,158 @@ def gig_history(gig: str) -> str:
     if not rows:
         return f"Noch kein Protokoll für {g['title']}."
     return "\n".join(f"{r['ts']} · {r['kind']} · {r['text']}" for r in rows)
+
+
+# --------------------------------------------------------------------------- #
+# Planung: Pipeline, Zu-/Absagen
+# --------------------------------------------------------------------------- #
+
+
+@mcp.tool
+def pipeline() -> str:
+    """Planungsüberblick: alle offenen Bewerbungen, Anfragen und Angebote mit nächstem Schritt, Wiedervorlage
+    und Besetzungsstand – fällige Wiedervorlagen zuerst. Dazu Archiv-Einträge, deren Wiedervorlage fällig ist
+    (z. B. „im September für nächstes Jahr wieder anfragen") und anstehende Gigs, bei denen die Besetzung noch wackelt."""
+    today = date.today().isoformat()
+    rows = _svc(service.list_gigs, phase="planung")
+    archived = [g for g in _svc(service.list_gigs, phase="archiv") if g["follow_up"] and g["follow_up"] <= today]
+    running = [g for g in _svc(service.list_gigs, phase="durchfuehrung")
+               if g["stage"] == "vorbereitung" and not g["availability_summary"]["complete"]]
+    out = []
+    due = sorted([g for g in rows if g["follow_up"] and g["follow_up"] <= today], key=lambda g: g["follow_up"])
+    if due or archived:
+        out += ["## ⏰ Fällig", *[_gig_line(g) for g in due + archived], ""]
+    rest = [g for g in rows if g not in due]
+    for st in ("anfrage", "angebot", "bewerbung"):
+        gs = sorted([g for g in rest if g["status"] == st], key=lambda g: (g["date"] or "9999", g["title"]))
+        if gs:
+            out += [f"## {STATUS_LABEL[st]} ({len(gs)})", *[_gig_line(g) for g in gs], ""]
+    if running:
+        out += ["## Gebucht, Besetzung noch nicht komplett", *[_gig_line(g) for g in running], ""]
+    return "\n".join(out).strip() or "Keine offenen Anfragen oder Bewerbungen."
+
+
+@mcp.tool
+def availability(gig: str = "") -> str:
+    """Zu- und Absagen: für einen Gig im Detail (wer hat zugesagt, wer schwebt, wer kann nicht, Vertretungen) –
+    ohne gig für alle anstehenden Gigs (Planung + Durchführung bis zum Gig-Tag) nur die Lücken.
+
+    Args:
+        gig: Gig-id oder Titel (+ Jahr). Leer = Überblick über alle anstehenden Gigs.
+    """
+    if gig.strip():
+        g = _svc(service.find_gig, gig)
+        return f"**{g['title']}** ({_when(g)})\n" + "\n".join(_availability_block(g))
+    today = date.today().isoformat()
+    gigs = [g for g in _svc(service.list_gigs) if g["phase"] in ("planung", "durchfuehrung")
+            and g["stage"] != "abrechnung" and (not g["date"] or g["date"] >= today)]
+    gigs.sort(key=lambda g: g["date"] or "9999")
+    out = []
+    for gl in gigs:
+        s_ = gl["availability_summary"]
+        if not s_["planned"] and not s_["extra"]:
+            continue
+        g = _svc(service.get_gig, gl["id"])
+        gaps = [r for r in g["availability"] if r["status"] != "yes"]
+        line = f"**{g['title']}** ({_when(g)}, {STATUS_LABEL.get(g['status'], g['status'])}) – {_av_short(s_)}"
+        out.append(line)
+        out += [f"  - {AV_ICON[r['status']]} {r['name']} ({r['role'] or '?'}){'' if r['planned'] else ' [angefragt]'}"
+                + (f" – {r['note']}" if r["note"] else "") for r in gaps]
+    return "\n".join(out) or "Keine anstehenden Gigs mit Besetzung."
+
+
+def _resolve_people(names: str) -> list[dict]:
+    out = []
+    for raw in [n.strip() for n in names.replace(" und ", ",").replace(";", ",").split(",")]:
+        if not raw:
+            continue
+        m = _svc(service.find_musician, raw)
+        if m is None:
+            raise ToolError(f"Person {raw!r} nicht gefunden – erst mit upsert_musician anlegen (Vertretung/Aushilfe).")
+        out.append(m)
+    return out
+
+
+@mcp.tool
+def set_availability(gig: str, who: str, status: str, note: str = "") -> str:
+    """Zu- oder Absage eintragen. Geht auch für Personen, die (noch) nicht eingeplant sind – z. B. eine
+    angefragte Vertretung; sie erscheint dann als „angefragt" neben der Besetzung.
+
+    Args:
+        gig: Gig-id oder Titel (+ Jahr).
+        who: Name(n), Spitzname oder Vorname – mehrere mit Komma oder „und", z. B. "Anna und Ben".
+        status: zugesagt | vorbehalt | schwebend | kann_nicht (auch ja / nein / vielleicht).
+        note: Optional, z. B. "schickt im Zweifel eine Vertretung" oder "Umfrage 05.11.".
+    """
+    g = _svc(service.find_gig, gig)
+    st = _av_status(status)
+    people = _resolve_people(who)
+    for m in people:
+        _svc(service.set_availability, g["id"], m["id"], status=st, note=note if note else None)
+    g = _svc(service.get_gig, g["id"])
+    return (f"Eingetragen: {', '.join(m['name'] for m in people)} → {AV_LABEL[st]}\n\n"
+            + "\n".join(_availability_block(g)))
+
+
+@mcp.tool
+def record_poll(gig: str, yes: str = "", maybe: str = "", no: str = "", pending: str = "", note: str = "") -> str:
+    """Ergebnis einer Umfrage (z. B. WhatsApp „Ich kann / Kann nicht") auf einmal übertragen.
+    Wer nicht genannt wird, bleibt unverändert.
+
+    Args:
+        gig: Gig-id oder Titel (+ Jahr).
+        yes: Zusagen, kommagetrennt.
+        maybe: Zusagen mit Vorbehalt.
+        no: Absagen.
+        pending: Ausdrücklich noch offen.
+        note: Gemeinsame Notiz, z. B. "Umfrage 05.11.2026".
+    """
+    g = _svc(service.find_gig, gig)
+    changed = []
+    for st, names in (("yes", yes), ("maybe", maybe), ("no", no), ("pending", pending)):
+        for m in _resolve_people(names):
+            _svc(service.set_availability, g["id"], m["id"], status=st, note=note if note else None)
+            changed.append(f"{m['name']} {AV_ICON[st]}")
+    if not changed:
+        raise ToolError("Niemand angegeben – yes/maybe/no/pending mit Namen füllen.")
+    g = _svc(service.get_gig, g["id"])
+    return f"Übernommen: {', '.join(changed)}\n\n" + "\n".join(_availability_block(g))
+
+
+# --------------------------------------------------------------------------- #
+# Durchführung: Checkliste
+# --------------------------------------------------------------------------- #
+
+
+@mcp.tool
+def checklist(gig: str, task: str = "", done: bool = True, phase: str = "") -> str:
+    """Checkliste eines gebuchten Gigs (Vertrag, Technik, Rider, Website … und Abrechnung: Rechnung an
+    Veranstalter, Gage eingegangen). Ohne task: Liste zeigen. Mit task: passenden Punkt abhaken
+    (Teilstring genügt) – gibt es keinen, wird er neu angelegt.
+
+    Args:
+        gig: Gig-id oder Titel (+ Jahr).
+        task: Punkt, z. B. "Vertrag verschickt", "Rider", "Gage eingegangen". Leer = nur anzeigen.
+        done: true = erledigt (Default), false = wieder offen.
+        phase: Für neue Punkte: vorbereitung (Default) | abrechnung.
+    """
+    g = _svc(service.find_gig, gig)
+    if not g["tasks"]:
+        _svc(service.ensure_default_tasks, g["id"])
+        g = _svc(service.get_gig, g["id"])
+    msg = ""
+    if task.strip():
+        q = task.strip().lower()
+        hits = [t for t in g["tasks"] if t["label"].lower() == q] or [t for t in g["tasks"] if q in t["label"].lower()]
+        if len(hits) > 1:
+            raise ToolError(f"{task!r} ist nicht eindeutig: {', '.join(t['label'] for t in hits)}")
+        if hits:
+            t = _svc(service.update_task, hits[0]["id"], {"done": done})
+            msg = f"{'☑' if t['done'] else '☐'} {t['label']}\n\n"
+        else:
+            t = _svc(service.create_task, g["id"], {"label": task.strip(), "phase": phase or "vorbereitung"})
+            if done:
+                t = _svc(service.update_task, t["id"], {"done": True})
+            msg = f"Neuer Punkt angelegt: {'☑' if t['done'] else '☐'} {t['label']} ({t['phase']})\n\n"
+        g = _svc(service.get_gig, g["id"])
+    return msg + f"**{g['title']}** ({_when(g)})\n" + "\n".join(_tasks_block(g))

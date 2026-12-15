@@ -59,6 +59,10 @@ h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;letter-spacing:-.
 .filters::-webkit-scrollbar{display:none}
 .filters button{padding:5px 10px;border-radius:999px;font-size:12px;font-weight:600;color:var(--sidebar-muted);border:1px solid rgba(255,255,255,.1);white-space:nowrap;min-height:30px}
 .filters button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.filters button .cnt{opacity:.7;font-weight:500;margin-left:2px}
+.filters button{position:relative}
+.filters .due-dot{position:absolute;top:-2px;right:-2px;width:9px;height:9px;border-radius:50%;background:var(--bad);border:2px solid var(--sidebar)}
+.year.alert{color:var(--bad)}
 .gig-list{overflow:auto;padding:6px 10px 20px;flex:1;-webkit-overflow-scrolling:touch}
 .year{padding:14px 10px 6px;font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--sidebar-muted);font-weight:600;display:flex;justify-content:space-between}
 .gig-item{width:100%;text-align:left;display:grid;grid-template-columns:44px 1fr auto;gap:10px;align-items:center;padding:9px 10px;border-radius:8px;color:var(--sidebar-text);min-height:52px}
@@ -67,6 +71,7 @@ h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;letter-spacing:-.
 .gig-item .d{font-family:var(--display);font-weight:700;font-size:13px;line-height:1.1;color:var(--sidebar-muted)}
 .gig-item[aria-current="true"] .d{color:var(--accent)}
 .gig-item .d b{display:block;font-size:16px;color:var(--sidebar-text)}
+.gig-item .d i{display:block;font-style:normal;font-size:10px;font-weight:500;opacity:.7}
 .gig-item .t{min-width:0}
 .gig-item .n{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 .gig-item .m{font-size:12px;color:var(--sidebar-muted);display:block}
@@ -184,6 +189,49 @@ tfoot td{background:var(--surface-2);font-weight:700;border-top:1px solid var(--
 .menu button.danger{color:var(--bad)}
 .menu-backdrop{position:fixed;inset:0;z-index:49}
 
+/* Phasen-Leiste im Gig-Kopf */
+.steps{display:flex;gap:0;list-style:none;margin:0 0 10px;padding:0;font-size:12px;font-weight:600;color:var(--faint);flex-wrap:wrap}
+.steps li{display:flex;align-items:center}
+.steps li+li::before{content:"›";margin:0 8px;color:var(--line-strong)}
+.steps li.past{color:var(--muted)}
+.steps li.now{color:var(--accent)}
+
+/* Eckdaten (Planung / Rahmen) */
+.kv{display:grid;grid-template-columns:max-content 1fr;gap:6px 16px;margin:0;padding:12px 16px;font-size:14px;align-items:baseline}
+.kv dt{color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
+.kv dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.kv .inline{display:inline}
+.kv-link{margin-left:8px;color:var(--accent);font-weight:700}
+.inline.due{color:var(--bad);font-weight:600}
+
+/* Zu-/Absagen */
+.av{width:30px;height:30px;border-radius:50%;border:1.5px dashed var(--line-strong);display:inline-grid;place-items:center;font-size:13px;font-weight:800;color:var(--faint);background:var(--surface);transition:transform .08s}
+.av:active{transform:scale(.92)}
+.av.good{background:var(--good);border:1.5px solid var(--good);color:#fff}
+.av.warn{background:var(--warn-soft);border:1.5px solid var(--warn);color:var(--warn)}
+.av.bad{background:var(--bad-soft);border:1.5px solid var(--bad);color:var(--bad)}
+.av-sum{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:13px}
+.av-sum b{font-weight:700} .av-sum b.ok{color:var(--good)}
+.extras{display:flex;gap:8px 14px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-top:1px solid var(--line)}
+.extras .extra{display:inline-flex;align-items:center;gap:6px;font-size:14px}
+.extras small{color:var(--muted)}
+.addrow .hint{font-size:12px;color:var(--faint);align-self:center;margin-left:auto}
+table.plan{min-width:480px}
+
+/* Checkliste */
+.tasks{display:grid;grid-template-columns:1fr 1fr;gap:4px 18px;padding:12px 16px}
+@media (max-width:700px){.tasks{grid-template-columns:1fr}}
+.task-group .eyebrow{margin:4px 0 6px}
+.task-group.dim{opacity:.6}
+.task{display:flex;align-items:center;gap:6px;min-height:36px;border-radius:6px}
+.task label{display:flex;align-items:center;gap:10px;flex:1;cursor:pointer;font-size:14px;min-height:36px}
+.task input{width:18px;height:18px;accent-color:var(--good);flex:none}
+.task.done label span{color:var(--muted);text-decoration:line-through;text-decoration-color:var(--line-strong)}
+.task small{color:var(--faint);font-size:11px}
+.task:hover .del-btn{opacity:1}
+.task-add input{width:100%;border:0;border-bottom:1px dashed var(--line);background:transparent;padding:6px 0;font-size:14px;margin-top:4px}
+.task-add input:focus{outline:none;border-bottom-color:var(--accent)}
+
 /* Musiker */
 /* Musiker-Tabelle: Hauptbesetzung zuerst, Zeile = Bearbeiten */
 .mtable{min-width:720px}
@@ -270,6 +318,11 @@ body[data-view]:not([data-view="detail"]) .toast{bottom:calc(84px + var(--sab))}
   .amt input{width:4ch;padding:5px 1px;font-size:14px}
   .amt span{display:none}
   .tg{width:30px;height:30px}
+  .av{width:28px;height:28px}
+  table.plan{min-width:0}
+  .kv{grid-template-columns:1fr;gap:2px}
+  .kv dd{margin-bottom:8px}
+  .addrow .hint{display:none}
   td.c{padding-inline:2px}
   td.del{width:22px;padding-inline:0 4px}
   .del-btn{width:22px;height:30px}

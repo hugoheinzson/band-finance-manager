@@ -34,8 +34,8 @@ def _run(fn, *args, **kwargs):
 
 
 @router.get("/gigs")
-def list_gigs(year: int | None = None, status: str | None = None):
-    return _run(service.list_gigs, year=year, status=status)
+def list_gigs(year: int | None = None, status: str | None = None, phase: str | None = None):
+    return _run(service.list_gigs, year=year, status=status, phase=phase)
 
 
 @router.post("/gigs", status_code=201)
@@ -62,12 +62,51 @@ def delete_gig(gig_id: int):
 @router.post("/gigs/{gig_id}/duplicate", status_code=201)
 def duplicate_gig(gig_id: int, body: Body | None = None):
     d = body.data() if body else {}
-    return _run(service.duplicate_gig, gig_id, title=d.get("title"), date_=d.get("date"), status=d.get("status") or "angebot")
+    return _run(service.duplicate_gig, gig_id, title=d.get("title"), date_=d.get("date"), status=d.get("status") or "anfrage")
 
 
 @router.get("/gigs/{gig_id}/events")
 def gig_events(gig_id: int):
     return _run(service.list_events, gig_id)
+
+
+# ---- Zu-/Absagen ------------------------------------------------------------
+
+
+@router.put("/gigs/{gig_id}/availability/{musician_id}")
+def set_availability(gig_id: int, musician_id: int, body: Body):
+    d = body.data()
+    return _run(service.set_availability, gig_id, musician_id, status=d.get("status"), note=d.get("note"))
+
+
+@router.delete("/gigs/{gig_id}/availability/{musician_id}", status_code=204)
+def remove_availability(gig_id: int, musician_id: int):
+    _run(service.remove_availability, gig_id, musician_id)
+    return Response(status_code=204)
+
+
+# ---- Checkliste -------------------------------------------------------------
+
+
+@router.post("/gigs/{gig_id}/tasks", status_code=201)
+def create_task(gig_id: int, body: Body):
+    return _run(service.create_task, gig_id, body.data())
+
+
+@router.post("/gigs/{gig_id}/tasks/defaults")
+def default_tasks(gig_id: int):
+    return _run(service.ensure_default_tasks, gig_id)
+
+
+@router.patch("/tasks/{task_id}")
+def update_task(task_id: int, body: Body):
+    return _run(service.update_task, task_id, body.data())
+
+
+@router.delete("/tasks/{task_id}", status_code=204)
+def delete_task(task_id: int):
+    _run(service.delete_task, task_id)
+    return Response(status_code=204)
 
 
 # ---- Varianten ------------------------------------------------------------

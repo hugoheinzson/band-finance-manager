@@ -8,7 +8,13 @@ Fehler: `{"detail": "…"}` mit 400/404.
 
 - **Flag** (`info`, `invoice`, `paid` je Posten): `"open"` | `"done"` | `"na"`
   – `open` = noch zu tun, `done` = erledigt, `na` = entfällt (z. B. Bandleader selbst, FOH ohne Gage).
-- **GigStatus**: `"vorlage"` | `"angebot"` | `"bestaetigt"` | `"abgerechnet"` | `"abgesagt"`
+- **GigStatus**: `"bewerbung"` | `"anfrage"` | `"angebot"` | `"bestaetigt"` | `"abgerechnet"` | `"abgesagt"` | `"vorlage"`
+- **Phase** (aus dem Status abgeleitet, nur lesend):
+  `"planung"` = bewerbung, anfrage, angebot (noch nicht fest) ·
+  `"durchfuehrung"` = bestaetigt; `stage` ist `"vorbereitung"` bis zum Gig-Tag, danach `"abrechnung"` ·
+  `"archiv"` = abgerechnet, abgesagt · `"vorlage"`
+- **Availability** (Zu-/Absage einer Person für einen Gig): `"pending"` (angefragt, keine Antwort) | `"yes"` | `"maybe"` (mit Vorbehalt) | `"no"`
+- **TaskPhase** (Checkliste): `"vorbereitung"` | `"abrechnung"`
 - **ItemKind**: `"musician"` (Gage an eine Person) | `"cost"` (Nebenkosten: PA, Licht, Fotograf, Bandkasse …)
 
 ## Objekte
@@ -56,6 +62,19 @@ Variant {
 Gig {                         // Detail
   "id": 12, "title": "Hochzeit Miller", "date": "2026-07-18" | null, "venue": "Hochzeit",
   "status": "bestaetigt", "notes": "…",
+  "phase": "durchfuehrung", "stage": "vorbereitung" | "abrechnung" | null,
+  // Planung / Rahmen (alles optional, Text; "" = leer)
+  "date_note": "Fest 26.–30.05., Tag offen",     // wenn das Datum noch nicht fest ist
+  "contact_name": "Ann Example", "contact_email": "", "contact_phone": "",
+  "organizer": "Festverein Hillside e. V., Hauptstr. 1",   // Vertragspartner
+  "source": "Bewerbung" ,                         // wie kam die Anfrage zustande
+  "next_step": "Angebot schicken", "follow_up": "2027-01-15" | null,   // Wiedervorlage
+  "doc_url": "https://…",                         // Link auf Vertrag/Dossier
+  "cancel_reason": "",                            // bei Absage
+  "set_time": "19:00–23:00", "load_in": "ab 17:00", "tech": "PA vom Veranstalter",
+  "availability": [Availability, …],
+  "availability_summary": AvailabilitySummary,
+  "tasks": [Task, …],
   "active_variant_id": 7,
   "created_at": "2026-09-12T15:00:00", "updated_at": "…",
   "variants": [Variant, …]   // sortiert nach sort_order; die aktive enthält die Status-Häkchen
@@ -63,9 +82,32 @@ Gig {                         // Detail
 
 GigListItem {                 // Liste
   "id": 12, "title": "Hochzeit Miller", "date": "2026-07-18" | null, "venue": "…", "status": "bestaetigt",
+  "phase": "durchfuehrung", "stage": "vorbereitung",
   "year": 2026,               // aus date, sonst aus created_at
   "active_variant_id": 7, "variant_count": 2,
+  "date_note": "", "next_step": "", "follow_up": null, "contact_name": "", "cancel_reason": "",
+  "availability_summary": AvailabilitySummary,
+  "tasks_summary": { "vorbereitung": {"done": 3, "total": 7}, "abrechnung": {"done": 0, "total": 3} },
   "totals": Totals            // der aktiven Variante
+}
+
+Availability {                // eine Zeile je Person, die für den Gig eingeplant oder angefragt ist
+  "musician_id": 3, "name": "Ben", "role": "Bass",
+  "status": "yes",            // Availability; ohne Eintrag "pending" (wer "das bin ich" ist: "yes")
+  "note": "erst ab 20 Uhr", "updated_at": "…" | null,
+  "planned": true,            // steht in der aktiven Variante (Posten); false = nur angefragt, z. B. Vertretung
+  "is_self": false
+}
+
+AvailabilitySummary {         // über die eingeplanten Personen
+  "yes": 6, "maybe": 1, "pending": 1, "no": 0, "planned": 8,
+  "extra": 1,                 // zusätzlich angefragte (nicht eingeplante) Personen
+  "complete": false           // alle Eingeplanten haben zugesagt
+}
+
+Task {                        // Checkliste
+  "id": 5, "gig_id": 12, "phase": "vorbereitung", "label": "Vertrag verschickt",
+  "done": true, "done_at": "2026-11-24 10:00:00" | null, "sort_order": 0
 }
 ```
 
@@ -74,12 +116,24 @@ GigListItem {                 // Liste
 ### Gigs
 | Methode | Pfad | Body / Query | Antwort |
 |---|---|---|---|
-| GET | `/api/gigs` | `?year=2026&status=bestaetigt` (optional) | `[GigListItem]`, neueste zuerst |
-| POST | `/api/gigs` | `{title, date?, venue?, status?="angebot", fee, notes?, template_gig_id?, lineup?}` | `Gig` (201). Mit `template_gig_id`: Posten der aktiven Variante des Template-Gigs kopieren, alle Flags auf `open`, Beträge übernehmen. Mit `lineup="core"`: je aktivem Musiker mit `is_core` eine Zeile (Rolle, Standardgage). Sonst: Variante „Standard" mit leerer Postenliste. |
+| GET | `/api/gigs` | `?year=2026&status=bestaetigt&phase=planung` (optional) | `[GigListItem]`, neueste zuerst |
+| POST | `/api/gigs` | `{title, date?, venue?, status?="anfrage", fee?=0, notes?, template_gig_id?, lineup?, …Planungsfelder}` | `Gig` (201). Mit `template_gig_id`: Posten der aktiven Variante des Template-Gigs kopieren, alle Flags auf `open`, Beträge übernehmen. Mit `lineup="core"`: je aktivem Musiker mit `is_core` eine Zeile (Rolle, Standardgage). Sonst: Variante „Standard" mit leerer Postenliste. Bei `status="bestaetigt"` wird die Standard-Checkliste angelegt. |
 | GET | `/api/gigs/{id}` | | `Gig` |
-| PATCH | `/api/gigs/{id}` | `{title?, date?, venue?, status?, notes?, active_variant_id?}` | `Gig` |
+| PATCH | `/api/gigs/{id}` | `{title?, date?, venue?, status?, notes?, active_variant_id?, …Planungsfelder}` | `Gig`. Wechsel auf `bestaetigt` legt die Standard-Checkliste an (falls leer); Statuswechsel landen im Verlauf. |
 | DELETE | `/api/gigs/{id}` | | 204 |
-| POST | `/api/gigs/{id}/duplicate` | `{title?, date?, status?="angebot"}` | `Gig` (201) – alle Varianten kopiert, Flags auf `open` |
+| POST | `/api/gigs/{id}/duplicate` | `{title?, date?, status?="anfrage"}` | `Gig` (201) – alle Varianten kopiert, Flags auf `open`; Kontakt/Veranstalter/Rahmen kopiert, Zusagen/Checkliste/nächster Schritt nicht |
+
+### Zu- und Absagen
+| Methode | Pfad | Body | Antwort |
+|---|---|---|---|
+| PUT | `/api/gigs/{id}/availability/{musician_id}` | `{status?, note?}` | `Gig`. Legt die Zeile an oder ändert sie; Statuswechsel landen im Verlauf. Wer nicht eingeplant ist, gilt als „angefragt“ (`planned=false`). |
+| DELETE | `/api/gigs/{id}/availability/{musician_id}` | | `Gig` |
+
+### Checkliste
+| POST | `/api/gigs/{id}/tasks` | `{label, phase?="vorbereitung"}` | `Task` (201) |
+| POST | `/api/gigs/{id}/tasks/defaults` | | `[Task]` – Standardpunkte, nur wenn der Gig noch keine hat |
+| PATCH | `/api/tasks/{id}` | `{label?, done?, phase?}` | `Task` |
+| DELETE | `/api/tasks/{id}` | | 204 |
 
 ### Varianten (Budget-Szenarien eines Gigs)
 | POST | `/api/gigs/{id}/variants` | `{name, fee, copy_from_variant_id?}` | `Variant` (201); mit copy: Posten (Rolle, Musiker, Betrag) kopieren, Flags `open` |

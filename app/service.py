@@ -10,7 +10,8 @@ import sqlite3
 from datetime import date, datetime
 from typing import Any
 
-from .db import COUNTING_STATUS, FLAGS, GIG_STATUS, ITEM_KINDS
+from .db import (AVAILABILITY, COUNTING_STATUS, DEFAULT_TASKS, FLAGS, GIG_STATUS, ITEM_KINDS, PHASE_OF_STATUS,
+                 PHASES, TASK_PHASES)
 
 
 class NotFound(Exception):
@@ -120,6 +121,14 @@ def find_musician(conn: sqlite3.Connection, name: str) -> dict | None:
     r = conn.execute(_MUSICIAN_SQL + " WHERE m.name = ? COLLATE NOCASE", (name,)).fetchone()
     if r is None:
         rows = conn.execute(_MUSICIAN_SQL + " WHERE m.name LIKE ? COLLATE NOCASE ORDER BY m.name", (f"%{name}%",)).fetchall()
+        if len(rows) == 1:
+            r = rows[0]
+        elif len(rows) > 1:
+            raise Invalid(f"Name {name!r} ist nicht eindeutig: {', '.join(x['name'] for x in rows)}")
+    if r is None:
+        # Vor-/Nachname oder voller Name („Anna und Ben haben zugesagt")
+        rows = conn.execute(_MUSICIAN_SQL + " WHERE m.first_name = ? COLLATE NOCASE OR m.last_name = ? COLLATE NOCASE "
+                            "OR trim(m.first_name || ' ' || m.last_name) = ? COLLATE NOCASE", (name, name, name)).fetchall()
         if len(rows) == 1:
             r = rows[0]
         elif len(rows) > 1:
@@ -421,10 +430,28 @@ def get_gig_row(conn: sqlite3.Connection, gig_id: int) -> dict:
     return dict(r)
 
 
+def phase_of(g: dict) -> str:
+    return PHASE_OF_STATUS.get(g["status"], "planung")
+
+
+def stage_of(g: dict, today: str | None = None) -> str:
+    """Feinere Einordnung für die Anzeige: in der Durchführung „vorbereitung" bis zum Gig-Tag, danach „abrechnung"."""
+    phase = phase_of(g)
+    if phase != "durchfuehrung":
+        return phase
+    today = today or date.today().isoformat()
+    return "abrechnung" if g["date"] and g["date"] < today else "vorbereitung"
+
+
 def get_gig(conn: sqlite3.Connection, gig_id: int) -> dict:
     g = get_gig_row(conn, gig_id)
     g["variants"] = [get_variant(conn, r["id"]) for r in
                      conn.execute("SELECT id FROM variants WHERE gig_id = ? ORDER BY sort_order, id", (gig_id,))]
+    g["phase"] = phase_of(g)
+    g["stage"] = stage_of(g)
+    g["availability"] = availability_of(conn, gig_id)
+    g["availability_summary"] = availability_summary(g["availability"], open_slots(conn, g))
+    g["tasks"] = list_tasks(conn, gig_id)
     return g
 
 
@@ -434,20 +461,34 @@ def _year_of(g: dict) -> int:
 
 def _list_item(conn: sqlite3.Connection, g: dict) -> dict:
     active = get_variant(conn, g["active_variant_id"], with_items=False) if g["active_variant_id"] else None
+    tasks = list_tasks(conn, g["id"])
     return {
         "id": g["id"], "title": g["title"], "date": g["date"], "venue": g["venue"], "status": g["status"],
+        "phase": phase_of(g), "stage": stage_of(g),
         "year": _year_of(g), "active_variant_id": g["active_variant_id"],
         "variant_count": conn.execute("SELECT COUNT(*) FROM variants WHERE gig_id = ?", (g["id"],)).fetchone()[0],
         "totals": active["totals"] if active else totals([], 0),
+        "date_note": g["date_note"], "next_step": g["next_step"], "follow_up": g["follow_up"],
+        "contact_name": g["contact_name"], "cancel_reason": g["cancel_reason"],
+        "availability_summary": availability_summary(availability_of(conn, g["id"]), open_slots(conn, g)),
+        "tasks_summary": {p: {"done": sum(1 for t in tasks if t["phase"] == p and t["done"]),
+                              "total": sum(1 for t in tasks if t["phase"] == p)} for p in TASK_PHASES},
         "updated_at": g["updated_at"],
     }
 
 
-def list_gigs(conn: sqlite3.Connection, year: int | None = None, status: str | None = None) -> list[dict]:
+def list_gigs(conn: sqlite3.Connection, year: int | None = None, status: str | None = None,
+              phase: str | None = None) -> list[dict]:
     where, vals = [], []
     if status:
         where.append("status = ?")
         vals.append(_check_status(status))
+    if phase:
+        if phase not in PHASES:
+            raise Invalid(f"phase muss einer von {PHASES} sein, nicht {phase!r}")
+        sts = [k for k, v in PHASE_OF_STATUS.items() if v == phase]
+        where.append(f"status IN ({','.join('?' * len(sts))})")
+        vals.extend(sts)
     sql = "SELECT * FROM gigs" + (" WHERE " + " AND ".join(where) if where else "")
     sql += " ORDER BY COALESCE(date, substr(created_at,1,10)) DESC, id DESC"
     rows = [_list_item(conn, dict(r)) for r in conn.execute(sql, vals)]
@@ -481,12 +522,17 @@ def create_gig(conn: sqlite3.Connection, data: dict) -> dict:
     title = (data.get("title") or "").strip()
     if not title:
         raise Invalid("title fehlt")
-    status = _check_status(data.get("status") or "angebot")
+    status = _check_status(data.get("status") or "anfrage")
     cur = conn.execute(
         "INSERT INTO gigs (title, date, venue, status, notes) VALUES (?,?,?,?,?)",
         (title, _check_date(data.get("date")), (data.get("venue") or "").strip(), status, data.get("notes") or ""),
     )
     gig_id = cur.lastrowid
+    extra = {k: data[k] for k in _GIG_TEXT_FIELDS + ("follow_up",) if data.get(k)}
+    if extra:
+        _write_gig_fields(conn, gig_id, extra)
+    if status == "bestaetigt":
+        ensure_default_tasks(conn, gig_id)
     fee = _int(data.get("fee") or 0, "fee")
     template_id = data.get("template_gig_id")
     lineup = data.get("lineup") or ""
@@ -510,17 +556,30 @@ def create_gig(conn: sqlite3.Connection, data: dict) -> dict:
     return get_gig(conn, gig_id)
 
 
-_GIG_FIELDS = ("title", "date", "venue", "status", "notes", "active_variant_id")
+# Freitextfelder der Planung/Durchführung (alle optional, leer = nicht gesetzt)
+_GIG_TEXT_FIELDS = ("date_note", "contact_name", "contact_email", "contact_phone", "organizer", "source",
+                    "next_step", "doc_url", "cancel_reason", "set_time", "load_in", "tech")
+_GIG_FIELDS = ("title", "date", "venue", "status", "notes", "active_variant_id", "follow_up") + _GIG_TEXT_FIELDS
 
 
 def update_gig(conn: sqlite3.Connection, gig_id: int, data: dict) -> dict:
-    get_gig_row(conn, gig_id)
+    before = get_gig_row(conn, gig_id)
+    _write_gig_fields(conn, gig_id, data)
+    after = get_gig_row(conn, gig_id)
+    if after["status"] != before["status"]:
+        log_event(conn, gig_id, None, "status", f"Status {before['status']} → {after['status']}")
+        if after["status"] == "bestaetigt":
+            ensure_default_tasks(conn, gig_id)
+    return get_gig(conn, gig_id)
+
+
+def _write_gig_fields(conn: sqlite3.Connection, gig_id: int, data: dict) -> None:
     sets, vals = [], []
     for k in _GIG_FIELDS:
         if k not in data:
             continue
         v = data[k]
-        if k == "date":
+        if k in ("date", "follow_up"):
             v = _check_date(v)
         elif k == "status":
             v = _check_status(v)
@@ -532,14 +591,15 @@ def update_gig(conn: sqlite3.Connection, gig_id: int, data: dict) -> dict:
             v = (v or "").strip()
             if not v:
                 raise Invalid("title darf nicht leer sein")
-        else:
+        elif k == "notes":
             v = v or ""
+        else:
+            v = (v or "").strip()
         sets.append(f"{k} = ?")
         vals.append(v)
     if sets:
         conn.execute(f"UPDATE gigs SET {', '.join(sets)} WHERE id = ?", (*vals, gig_id))
         _touch_gig(conn, gig_id)
-    return get_gig(conn, gig_id)
 
 
 def delete_gig(conn: sqlite3.Connection, gig_id: int) -> None:
@@ -547,20 +607,188 @@ def delete_gig(conn: sqlite3.Connection, gig_id: int) -> None:
     conn.execute("DELETE FROM gigs WHERE id = ?", (gig_id,))
 
 
+# Beim Duplizieren übernommen: wer veranstaltet, wie läuft es vor Ort – nicht der Planungsstand.
+_DUPLICATE_FIELDS = ("contact_name", "contact_email", "contact_phone", "organizer", "set_time", "load_in", "tech")
+
+
 def duplicate_gig(conn: sqlite3.Connection, gig_id: int, title: str | None = None, date_: str | None = None,
-                  status: str = "angebot") -> dict:
+                  status: str = "anfrage") -> dict:
     src = get_gig(conn, gig_id)
+    status = _check_status(status)
     cur = conn.execute(
         "INSERT INTO gigs (title, date, venue, status, notes) VALUES (?,?,?,?,?)",
-        ((title or f"{src['title']} (Kopie)").strip(), _check_date(date_), src["venue"], _check_status(status), ""),
+        ((title or f"{src['title']} (Kopie)").strip(), _check_date(date_), src["venue"], status, ""),
     )
     new_id = cur.lastrowid
+    _write_gig_fields(conn, new_id, {k: src[k] for k in _DUPLICATE_FIELDS if src[k]})
+    if status == "bestaetigt":
+        ensure_default_tasks(conn, new_id)
     id_map: dict[int, int] = {}
     for v in src["variants"]:
         nv = create_variant(conn, new_id, v["name"], v["fee"], copy_from_variant_id=v["id"])
         id_map[v["id"]] = nv["id"]
     conn.execute("UPDATE gigs SET active_variant_id = ? WHERE id = ?", (id_map[src["active_variant_id"]], new_id))
     return get_gig(conn, new_id)
+
+
+# --------------------------------------------------------------------------- #
+# Zu-/Absagen
+# --------------------------------------------------------------------------- #
+
+
+def _check_availability(v: str) -> str:
+    if v not in AVAILABILITY:
+        raise Invalid(f"status muss einer von {AVAILABILITY} sein, nicht {v!r}")
+    return v
+
+
+def availability_of(conn: sqlite3.Connection, gig_id: int) -> list[dict]:
+    """Wer ist für diesen Gig gefragt und was hat er gesagt?
+
+    Eingeplant = Person steht in der aktiven Variante; dazu kommen Angefragte ohne Posten
+    (Vertretung, Aushilfe). Ohne gespeicherte Antwort gilt „pending" – außer für mich selbst („yes").
+    """
+    g = get_gig_row(conn, gig_id)
+    planned: dict[int, dict] = {}
+    if g["active_variant_id"]:
+        for it in conn.execute(
+                "SELECT musician_id, role FROM line_items WHERE variant_id = ? AND musician_id IS NOT NULL "
+                "ORDER BY sort_order, id", (g["active_variant_id"],)):
+            planned.setdefault(it["musician_id"], {"role": it["role"]})
+    answers = {r["musician_id"]: dict(r) for r in conn.execute("SELECT * FROM availability WHERE gig_id = ?", (gig_id,))}
+    ids = list(planned) + [mid for mid in answers if mid not in planned]
+    if not ids:
+        return []
+    people = {r["id"]: dict(r) for r in conn.execute(
+        f"SELECT id, name, role, is_self, phone, email FROM musicians WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    out = []
+    for mid in ids:
+        m, a = people[mid], answers.get(mid)
+        out.append({
+            "musician_id": mid, "name": m["name"], "role": planned.get(mid, {}).get("role") or m["role"],
+            "is_self": bool(m["is_self"]), "planned": mid in planned,
+            "status": a["status"] if a else ("yes" if m["is_self"] else "pending"),
+            "note": a["note"] if a else "", "updated_at": a["updated_at"] if a else None,
+            "phone": m["phone"], "email": m["email"],
+        })
+    return out
+
+
+def open_slots(conn: sqlite3.Connection, gig: dict) -> int:
+    """Musiker-Posten der aktiven Variante ohne Person (z. B. „Sax – unbesetzt")."""
+    if not gig["active_variant_id"]:
+        return 0
+    return conn.execute("SELECT COUNT(*) FROM line_items WHERE variant_id = ? AND kind = 'musician' AND musician_id IS NULL",
+                        (gig["active_variant_id"],)).fetchone()[0]
+
+
+def availability_summary(rows: list[dict], unfilled: int = 0) -> dict:
+    """Zählung über die Eingeplanten; Angefragte ohne Posten zählen extra.
+    Komplett = alle Eingeplanten haben (ggf. mit Vorbehalt) zugesagt und kein Posten ist unbesetzt."""
+    planned = [r for r in rows if r["planned"]]
+    out = {k: sum(1 for r in planned if r["status"] == k) for k in AVAILABILITY}
+    out["planned"] = len(planned)
+    out["extra"] = sum(1 for r in rows if not r["planned"])
+    out["open_slots"] = unfilled
+    out["complete"] = bool(planned) and not unfilled and out["yes"] + out["maybe"] == len(planned)
+    return out
+
+
+_AV_LABEL = {"pending": "schwebend", "yes": "zugesagt", "maybe": "mit Vorbehalt", "no": "kann nicht"}
+
+
+def set_availability(conn: sqlite3.Connection, gig_id: int, musician_id: int, status: str | None = None,
+                     note: str | None = None) -> dict:
+    """Antwort einer Person speichern (legt die Zeile bei Bedarf an – so lassen sich auch Vertretungen anfragen)."""
+    get_gig_row(conn, gig_id)
+    m = get_musician(conn, musician_id)
+    row = conn.execute("SELECT * FROM availability WHERE gig_id = ? AND musician_id = ?", (gig_id, musician_id)).fetchone()
+    new_status = _check_availability(status) if status else (row["status"] if row else "pending")
+    new_note = (note if note is not None else (row["note"] if row else "")).strip()
+    conn.execute(
+        """INSERT INTO availability (gig_id, musician_id, status, note, updated_at)
+           VALUES (?,?,?,?, datetime('now','localtime'))
+           ON CONFLICT (gig_id, musician_id) DO UPDATE SET status = excluded.status, note = excluded.note,
+                                                       updated_at = excluded.updated_at""",
+        (gig_id, musician_id, new_status, new_note))
+    if not row or row["status"] != new_status:
+        log_event(conn, gig_id, None, "rsvp", f"{m['name']}: {_AV_LABEL[new_status]}" + (f" ({new_note})" if new_note else ""))
+    _touch_gig(conn, gig_id)
+    return next(r for r in availability_of(conn, gig_id) if r["musician_id"] == musician_id)
+
+
+def remove_availability(conn: sqlite3.Connection, gig_id: int, musician_id: int) -> None:
+    """Gespeicherte Antwort löschen (Angefragte ohne Posten verschwinden damit aus der Liste)."""
+    conn.execute("DELETE FROM availability WHERE gig_id = ? AND musician_id = ?", (gig_id, musician_id))
+    _touch_gig(conn, gig_id)
+
+
+# --------------------------------------------------------------------------- #
+# Checkliste
+# --------------------------------------------------------------------------- #
+
+
+def list_tasks(conn: sqlite3.Connection, gig_id: int) -> list[dict]:
+    rows = conn.execute("SELECT * FROM gig_tasks WHERE gig_id = ? ORDER BY CASE phase WHEN 'vorbereitung' THEN 0 ELSE 1 END, "
+                        "sort_order, id", (gig_id,))
+    return [{**dict(r), "done": bool(r["done"])} for r in rows]
+
+
+def get_task(conn: sqlite3.Connection, task_id: int) -> dict:
+    r = conn.execute("SELECT * FROM gig_tasks WHERE id = ?", (task_id,)).fetchone()
+    if r is None:
+        raise NotFound(f"Aufgabe {task_id} nicht gefunden")
+    return {**dict(r), "done": bool(r["done"])}
+
+
+def ensure_default_tasks(conn: sqlite3.Connection, gig_id: int) -> list[dict]:
+    """Standard-Checkliste anlegen, falls der Gig noch keine hat."""
+    if not conn.execute("SELECT 1 FROM gig_tasks WHERE gig_id = ? LIMIT 1", (gig_id,)).fetchone():
+        for order, (phase, label) in enumerate(DEFAULT_TASKS):
+            conn.execute("INSERT INTO gig_tasks (gig_id, phase, label, sort_order) VALUES (?,?,?,?)",
+                         (gig_id, phase, label, order))
+    return list_tasks(conn, gig_id)
+
+
+def create_task(conn: sqlite3.Connection, gig_id: int, data: dict) -> dict:
+    get_gig_row(conn, gig_id)
+    label = (data.get("label") or "").strip()
+    if not label:
+        raise Invalid("label fehlt")
+    phase = data.get("phase") or "vorbereitung"
+    if phase not in TASK_PHASES:
+        raise Invalid(f"phase muss einer von {TASK_PHASES} sein")
+    order = conn.execute("SELECT COALESCE(MAX(sort_order), -1) + 1 FROM gig_tasks WHERE gig_id = ?", (gig_id,)).fetchone()[0]
+    cur = conn.execute("INSERT INTO gig_tasks (gig_id, phase, label, sort_order) VALUES (?,?,?,?)",
+                       (gig_id, phase, label, order))
+    _touch_gig(conn, gig_id)
+    return get_task(conn, cur.lastrowid)
+
+
+def update_task(conn: sqlite3.Connection, task_id: int, data: dict) -> dict:
+    t = get_task(conn, task_id)
+    if "label" in data:
+        label = (data["label"] or "").strip()
+        if not label:
+            raise Invalid("label darf nicht leer sein")
+        conn.execute("UPDATE gig_tasks SET label = ? WHERE id = ?", (label, task_id))
+    if "phase" in data:
+        if data["phase"] not in TASK_PHASES:
+            raise Invalid(f"phase muss einer von {TASK_PHASES} sein")
+        conn.execute("UPDATE gig_tasks SET phase = ? WHERE id = ?", (data["phase"], task_id))
+    if "done" in data and bool(data["done"]) != t["done"]:
+        done = bool(data["done"])
+        conn.execute("UPDATE gig_tasks SET done = ?, done_at = CASE WHEN ? THEN datetime('now','localtime') END WHERE id = ?",
+                     (1 if done else 0, 1 if done else 0, task_id))
+        log_event(conn, t["gig_id"], None, "task", f"{t['label']}: {'erledigt' if done else 'wieder offen'}")
+    _touch_gig(conn, t["gig_id"])
+    return get_task(conn, task_id)
+
+
+def delete_task(conn: sqlite3.Connection, task_id: int) -> None:
+    t = get_task(conn, task_id)
+    conn.execute("DELETE FROM gig_tasks WHERE id = ?", (task_id,))
+    _touch_gig(conn, t["gig_id"])
 
 
 # --------------------------------------------------------------------------- #

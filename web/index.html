@@ -32,12 +32,7 @@
         <a role="tab" href="#/musicians" data-nav="musicians">Musiker</a>
         <a role="tab" href="#/stats" data-nav="stats">Statistik</a>
       </nav>
-      <div class="filters" id="filters" role="group" aria-label="Filter">
-        <button data-filter="all" aria-pressed="true">Alle</button>
-        <button data-filter="open" aria-pressed="false">Offen</button>
-        <button data-filter="angebot" aria-pressed="false">Angebote</button>
-        <button data-filter="vorlage" aria-pressed="false">Vorlagen</button>
-      </div>
+      <div class="filters" id="filters" role="group" aria-label="Phase"></div>
       <div class="gig-list" id="gigList" aria-live="polite"></div>
       <div class="side-foot"><button class="btn ghost" id="newGig">+ Neuer Gig</button></div>
     </aside>
@@ -57,11 +52,18 @@
       <label>Titel<input id="ngTitle" name="title" required placeholder="z. B. Weinfest Hillside" autocomplete="off"></label>
       <div class="row2">
         <label>Datum<input id="ngDate" name="date" type="date"></label>
-        <label>Gage (netto)<input id="ngFee" name="fee" type="number" inputmode="numeric" min="0" step="1" required placeholder="2200"></label>
+        <label>Gage (netto)<input id="ngFee" name="fee" type="number" inputmode="numeric" min="0" step="1" placeholder="offen"></label>
       </div>
       <label>Ort / Anlass<input id="ngVenue" name="venue" placeholder="Stadtfest, Hochzeit …" autocomplete="off"></label>
       <label>Vorlage<select id="ngTemplate" name="template_gig_id"><option value="">Leer (ohne Posten)</option></select></label>
-      <label>Status<select id="ngStatus" name="status"><option value="angebot">Angebot</option><option value="bestaetigt">Bestätigt</option><option value="vorlage">Vorlage</option></select></label>
+      <label>Status<select id="ngStatus" name="status">
+        <optgroup label="Planung"><option value="anfrage" selected>Anfrage – wir sind dran</option><option value="bewerbung">Bewerbung raus</option><option value="angebot">Angebot raus</option></optgroup>
+        <optgroup label="Durchführung"><option value="bestaetigt">Gebucht</option></optgroup>
+        <optgroup label="Sonstiges"><option value="vorlage">Vorlage</option></optgroup></select></label>
+      <div class="row2">
+        <label>Ansprechpartner<input name="contact_name" autocomplete="off" placeholder="optional"></label>
+        <label>Nächster Schritt<input name="next_step" autocomplete="off" placeholder="z. B. Angebot schicken"></label>
+      </div>
       <div class="dlg-actions"><button type="button" class="btn" value="cancel" data-close>Abbrechen</button><button type="submit" class="btn primary">Anlegen</button></div>
     </form>
   </dialog>
