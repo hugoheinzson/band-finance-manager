@@ -41,7 +41,7 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
-GENERATOR_VERSION = 7  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+GENERATOR_VERSION = 8  # hochzählen, wenn sich Seite/Feeds/Assets ändern
 ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
 # Überschrift der Seite (Default: Bandname), z. B. in der Schreibweise des Logos
 PUBLIC_TITLE = os.getenv("BANDMANAGER_PUBLIC_TITLE", "") or config.BAND_NAME
@@ -527,7 +527,8 @@ def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes]
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\">"
             "<link rel=\"manifest\" href=\"manifest.webmanifest\">"
-            + (f"<link rel=\"icon\" href=\"theme/{logo}\">" if logo else "<link rel=\"icon\" href=\"icon-192.png\">")
+            + ("<link rel=\"icon\" href=\"theme/favicon.png\">" if "favicon.png" in theme
+               else f"<link rel=\"icon\" href=\"theme/{logo}\">" if logo else "<link rel=\"icon\" href=\"icon-192.png\">")
             + "<link rel=\"apple-touch-icon\" href=\"apple-touch-icon.png\">"
             "<meta name=\"theme-color\" content=\"#0b0b0b\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\">"
             "<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black\">"
@@ -633,7 +634,7 @@ def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str | bytes],
     files[f"{tok}/manifest.webmanifest"] = _manifest()
     files[f"{tok}/sw.js"] = _service_worker(stand)
     for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
-        files[f"{tok}/{icon}"] = (ASSETS / icon).read_bytes()
+        files[f"{tok}/{icon}"] = theme.get(icon) or (ASSETS / icon).read_bytes()  # Theme-Icons haben Vorrang
     return files, entries
 
 

@@ -155,6 +155,7 @@ supplies recipients and text.
 | `BANDMANAGER_FEED_PREFIX` | band name | Prefix in calendar entry titles, e.g. a short band acronym |
 | `BANDMANAGER_PUBLIC_SINCE` | – | Don't publish past gigs before this date (`yyyy-mm-dd`) |
 | `BANDMANAGER_PUBLIC_TITLE` | band name | Heading of the shared page, e.g. in your logo's spelling |
+| `BANDMANAGER_BRAND_DIR` | `$data/public-theme` | Optional `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, `favicon.png` that replace the neutral app icons (app and shared page) |
 | `BANDMANAGER_PUBLIC_THEME` | `$data/public-theme` | Optional folder with `logo.(svg\|png\|webp)`, `theme.css`, web fonts – copied next to the page, kept out of the repo |
 | `BANDMANAGER_PUBLIC_SSH` | – | Host side: SSH target of the web space (`user@host`) |
 | `BANDMANAGER_PUBLIC_REMOTE_DIR` | – | Host side: document root of the (sub)domain on the web space |

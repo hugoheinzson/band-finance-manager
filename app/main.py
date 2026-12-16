@@ -10,13 +10,14 @@ Start: `uvicorn app.main:app --host 127.0.0.1 --port 8019`
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI
-from fastapi.responses import FileResponse
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db, public_feed
@@ -27,6 +28,16 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name
 logger = logging.getLogger("band-manager")
 
 WEB_DIR = Path(os.getenv("BANDMANAGER_WEB", Path(__file__).resolve().parent.parent / "web"))
+# Optionales Branding außerhalb des (öffentlichen) Repos: liegen hier icon-192.png, icon-512.png,
+# apple-touch-icon.png, favicon.png, ersetzen sie die neutralen App-Icons. Derselbe Ordner wie das Theme
+# der Termin-Seite für Musiker.
+BRAND_DIR = Path(os.getenv("BANDMANAGER_BRAND_DIR", db.DB_PATH.parent / "public-theme"))
+BRAND_ICONS = ("icon-192.png", "icon-512.png", "apple-touch-icon.png", "favicon.png")
+
+
+def _brand(name: str) -> Path | None:
+    p = BRAND_DIR / name
+    return p if name in BRAND_ICONS and p.is_file() else None
 
 # FastMCP liefert eine eigene Starlette-App mit Route "/mcp" und einem Lifespan
 # (Session-Manager). Wir übernehmen ihre Routen in die FastAPI-App, damit alles
@@ -74,6 +85,23 @@ for m in getattr(mcp_app, "user_middleware", []):
 @app.get("/", include_in_schema=False)
 def index():
     return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/icons/{name}", include_in_schema=False)
+def icon(name: str):
+    p = _brand(name) or (WEB_DIR / "icons" / name)
+    if not p.is_file() or p.parent.name not in ("icons", BRAND_DIR.name):
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest", include_in_schema=False)
+def manifest():
+    m = json.loads((WEB_DIR / "manifest.webmanifest").read_text(encoding="utf-8"))
+    if _brand("icon-192.png"):
+        # Mit eigenem Logo das neutrale SVG weglassen, sonst bevorzugen manche Browser es
+        m["icons"] = [i for i in m["icons"] if not i["src"].endswith(".svg")]
+    return JSONResponse(m, media_type="application/manifest+json", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/sw.js", include_in_schema=False)
