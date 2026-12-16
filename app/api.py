@@ -5,9 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Response
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
-from . import config, service
+from . import config, public_feed, service
 from .db import tx
 
 router = APIRouter(prefix="/api")
@@ -199,3 +200,28 @@ def health():
     with tx() as conn:
         n = conn.execute("SELECT COUNT(*) FROM gigs").fetchone()[0]
     return {"status": "ok", "gigs": n}
+
+
+# ---- Termine für Musiker (öffentlicher Spiegel) -----------------------------
+
+
+@router.get("/public")
+def public_status():
+    return public_feed.status()
+
+
+@router.post("/public/rotate")
+def public_rotate():
+    """Neuen geheimen Link erzeugen – der alte funktioniert nach dem nächsten Upload nicht mehr."""
+    if not public_feed.enabled():
+        raise HTTPException(400, "Termin-Spiegel ist aus (BANDMANAGER_PUBLIC_URL fehlt)")
+    public_feed.rotate_token()
+    public_feed.regenerate(force=True)
+    return public_feed.status()
+
+
+@router.get("/public/preview", response_class=HTMLResponse)
+def public_preview():
+    if not public_feed.enabled():
+        raise HTTPException(400, "Termin-Spiegel ist aus (BANDMANAGER_PUBLIC_URL fehlt)")
+    return HTMLResponse(public_feed.preview_html(), headers={"Cache-Control": "no-cache"})

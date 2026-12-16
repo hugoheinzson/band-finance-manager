@@ -21,4 +21,5 @@ def initials(name: str) -> str:
 
 def public() -> dict:
     """Was das Frontend wissen darf."""
-    return {"app_name": APP_NAME, "band_name": BAND_NAME, "initials": initials(BAND_NAME)}
+    return {"app_name": APP_NAME, "band_name": BAND_NAME, "initials": initials(BAND_NAME),
+            "public_enabled": bool(os.getenv("BANDMANAGER_PUBLIC_URL", ""))}

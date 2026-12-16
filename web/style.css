@@ -332,3 +332,14 @@ body[data-view]:not([data-view="detail"]) .toast{bottom:calc(84px + var(--sab))}
   .actions .btn{flex:1 1 auto}
 }
 @media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+
+/* Termine für Musiker */
+.pub-toggle{display:inline-flex;align-items:center;gap:6px;cursor:pointer}
+.public-box{margin-top:16px}
+.pub-body{padding:0 16px 4px}
+.pub-body .hint{color:var(--muted);font-size:13px;margin:0 0 8px}
+.pub-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:8px 0;border-top:1px solid var(--line)}
+.pub-row b{flex:0 0 190px;font-size:13px}
+.pub-row code{flex:1 1 260px;min-width:0;overflow-wrap:anywhere;font-size:12px;color:var(--muted)}
+.pub-warn{padding:8px 0;border-top:1px solid var(--line);font-size:13px;color:var(--warn)}
+.pub-warn a{color:inherit}

@@ -75,6 +75,12 @@ CREATE TABLE IF NOT EXISTS gigs (
     set_time          TEXT NOT NULL DEFAULT '',  -- Spielzeit
     load_in           TEXT NOT NULL DEFAULT '',  -- Aufbau / Soundcheck
     tech              TEXT NOT NULL DEFAULT '',  -- wer stellt PA, Licht, Bühne, FOH
+    -- Für Musiker: was auf der geteilten Termin-Seite / im Kalender-Abo erscheint (siehe public_feed.py)
+    published         INTEGER NOT NULL DEFAULT 1, -- 0 = nicht veröffentlichen
+    public_title      TEXT NOT NULL DEFAULT '',  -- Art / Beschreibung, z. B. „Pfingstweinfest“ (nie den internen Titel zeigen)
+    city              TEXT NOT NULL DEFAULT '',  -- Ort
+    location          TEXT NOT NULL DEFAULT '',  -- Location, z. B. „Weingut am Berg“
+    address           TEXT NOT NULL DEFAULT '',  -- Adresse der Location
     created_at        TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at        TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -140,7 +146,7 @@ CREATE INDEX IF NOT EXISTS idx_items_musician ON line_items(musician_id);
 CREATE INDEX IF NOT EXISTS idx_events_gig ON events(gig_id);
 """
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 # Neues gigs-Schema für die Migration 4 → 5 (CHECK auf status entfällt, neue Spalten).
 GIGS_TABLE_V5 = """CREATE TABLE gigs_new (
@@ -178,6 +184,11 @@ MIGRATIONS = {
     2: ["ALTER TABLE musicians ADD COLUMN is_core INTEGER NOT NULL DEFAULT 0"],
     3: ["ALTER TABLE musicians ADD COLUMN first_name TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE musicians ADD COLUMN last_name TEXT NOT NULL DEFAULT ''"],
+    5: ["ALTER TABLE gigs ADD COLUMN published INTEGER NOT NULL DEFAULT 1",
+        "ALTER TABLE gigs ADD COLUMN public_title TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE gigs ADD COLUMN city TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE gigs ADD COLUMN location TEXT NOT NULL DEFAULT ''",
+        "ALTER TABLE gigs ADD COLUMN address TEXT NOT NULL DEFAULT ''"],
 }
 
 

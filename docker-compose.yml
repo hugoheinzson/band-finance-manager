@@ -16,6 +16,10 @@ services:
       BANDMANAGER_BAND_NAME: ${BANDMANAGER_BAND_NAME:-Meine Band}
       BANDMANAGER_SENDER_NAME: ${BANDMANAGER_SENDER_NAME:-}
       TZ: ${TZ:-Europe/Berlin}
+      # Termine für Musiker (leer = aus). Hochgeladen wird vom Host: deploy/publish-public.sh
+      BANDMANAGER_PUBLIC_URL: ${BANDMANAGER_PUBLIC_URL:-}
+      BANDMANAGER_FEED_PREFIX: ${BANDMANAGER_FEED_PREFIX:-}
+      BANDMANAGER_PUBLIC_SINCE: ${BANDMANAGER_PUBLIC_SINCE:-}
     volumes:
       - ${BANDMANAGER_DATA:-~/band-manager-data}:/data
     logging:

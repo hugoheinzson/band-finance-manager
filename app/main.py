@@ -9,6 +9,7 @@ Start: `uvicorn app.main:app --host 127.0.0.1 --port 8019`
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -18,7 +19,7 @@ from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db
+from . import db, public_feed
 from .api import router as api_router
 from .mcp_server import mcp
 
@@ -33,12 +34,32 @@ WEB_DIR = Path(os.getenv("BANDMANAGER_WEB", Path(__file__).resolve().parent.pare
 mcp_app = mcp.http_app(path="/mcp")
 
 
+async def _public_mirror_loop() -> None:
+    """Termin-Spiegel für Musiker aktuell halten: alle 15 s prüfen, geschrieben wird nur bei Änderungen.
+
+    Pollen statt Hooks in jedem Schreibpfad: erfasst REST, MCP und Handarbeit an der DB gleichermaßen.
+    """
+    while True:
+        try:
+            await asyncio.to_thread(public_feed.regenerate)
+        except Exception:  # noqa: BLE001 – der Spiegel darf die App nie mitreißen
+            logger.exception("Termin-Spiegel konnte nicht erzeugt werden")
+        await asyncio.sleep(15)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     db.init_db()
     logger.info("DB: %s · Web: %s", db.DB_PATH, WEB_DIR)
-    async with mcp_app.lifespan(app):
-        yield
+    task = asyncio.create_task(_public_mirror_loop()) if public_feed.enabled() else None
+    if task is None:
+        logger.info("Termin-Spiegel aus (BANDMANAGER_PUBLIC_URL nicht gesetzt)")
+    try:
+        async with mcp_app.lifespan(app):
+            yield
+    finally:
+        if task:
+            task.cancel()
 
 
 app = FastAPI(title="Band Manager", version="0.1.0", lifespan=lifespan, docs_url="/api/docs", openapi_url="/api/openapi.json")

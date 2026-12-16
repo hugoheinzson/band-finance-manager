@@ -52,7 +52,12 @@ const FIELDS = {
   tech: { label: 'Technik', ph: 'Wer stellt PA, Licht, Bühne, FOH?' },
   cancel_reason: { label: 'Absagegrund', ph: 'Warum hat es nicht geklappt?' },
   doc_url: { label: 'Dossier', type: 'url', ph: 'Link' },
+  public_title: { label: 'Was', ph: 'z. B. Stadtfest, Hochzeit – keine Kundennamen' },
+  city: { label: 'Ort', ph: 'z. B. Bamberg' },
+  location: { label: 'Location', ph: 'z. B. Weingut am Berg' },
+  address: { label: 'Adresse', ph: 'Straße, PLZ Ort' },
 };
+const PUBLIC_FIELDS = ['public_title', 'city', 'location', 'address'];
 const PHASE_FIELDS = {
   planung: ['next_step', 'follow_up', 'date_note', 'contact_name', 'contact_email', 'contact_phone', 'organizer', 'source', 'set_time', 'tech', 'doc_url'],
   durchfuehrung: ['set_time', 'load_in', 'tech', 'contact_name', 'contact_email', 'contact_phone', 'organizer', 'doc_url'],
@@ -438,6 +443,18 @@ function fieldsPanel(g) {
     ${hidden.length && !open ? `<div class="addrow"><button data-kv-more="1">+ ${hidden.map((k) => FIELDS[k].label).join(', ')}</button></div>` : ''}</div>`;
 }
 
+function publicPanel(g) {
+  if (g.status === 'vorlage' || !state.publicEnabled) return '';
+  const on = g.published !== 0;
+  const row = (k) => `<dt>${FIELDS[k].label}</dt><dd>${fieldValue(g, k)}</dd>`;
+  const missing = on && g.phase !== 'archiv' && (!g.public_title || !g.city);
+  return `<div class="panel"><div class="panel-h"><h3>Für Musiker</h3>
+      <label class="cnt pub-toggle"><input type="checkbox" id="pubToggle" ${on ? 'checked' : ''}> auf der Termin-Seite zeigen</label></div>
+    ${on ? `<dl class="kv">${PUBLIC_FIELDS.map(row).join('')}</dl>
+      <div class="addrow"><span class="hint">${missing ? '⚠ Was oder Ort fehlt – Musiker sehen sonst nur „Auftritt“. ' : ''}Titel, Gage, Kontakte und Notizen bleiben intern.</span></div>`
+    : '<div class="addrow"><span class="hint">Erscheint weder auf der Termin-Seite noch im Kalender-Abo.</span></div>'}</div>`;
+}
+
 function checklistPanel(g) {
   const tasks = g.tasks || [];
   if (!tasks.length) {
@@ -564,11 +581,11 @@ function renderDetail() {
     </div>`;
 
   if (planning) {
-    main.innerHTML = head + fieldsPanel(g) + lineup + scen + summary + costsAndNotes;
+    main.innerHTML = head + fieldsPanel(g) + publicPanel(g) + lineup + scen + summary + costsAndNotes;
   } else if (g.phase === 'durchfuehrung') {
-    main.innerHTML = head + `<div class="two">${checklistPanel(g)}${fieldsPanel(g)}</div>` + scen + summary + lineup + costsAndNotes;
+    main.innerHTML = head + `<div class="two">${checklistPanel(g)}${fieldsPanel(g)}</div>` + publicPanel(g) + scen + summary + lineup + costsAndNotes;
   } else {
-    main.innerHTML = head + scen + summary + lineup + costsAndNotes + fieldsPanel(g);
+    main.innerHTML = head + scen + summary + lineup + costsAndNotes + fieldsPanel(g) + publicPanel(g);
   }
   wireDetail();
 }
@@ -677,6 +694,7 @@ function wireDetail() {
   $('#btnCancel')?.addEventListener('click', cancelGig);
 
   $('[data-kv-more]')?.addEventListener('click', () => { state.kvOpen = g.id; renderDetail(); });
+  $('#pubToggle')?.addEventListener('change', (e) => patchGig({ published: e.target.checked }));
 
   // Zu-/Absagen
   $$('[data-av]').forEach((b) => b.addEventListener('click', (e) => {
@@ -1045,7 +1063,9 @@ function renderMusicians() {
       <thead><tr><th>Spitzname</th><th>Voller Name</th><th>Rolle</th><th class="c" title="Hauptbesetzung">★</th><th class="r">Standardgage</th><th class="r">Gigs</th><th>Kontakt</th><th class="c">IBAN</th></tr></thead>
       <tbody>${sorted.map(row).join('')}</tbody></table></div>
       <div class="addrow"><span style="color:var(--faint);font-size:12px">Zeile antippen zum Bearbeiten · ★ = wird bei „Neuer Gig → Hauptbesetzung“ automatisch eingeplant</span></div></div>`
-    : '<div class="empty">Noch niemand angelegt – füge die erste Person hinzu.</div>'}`;
+    : '<div class="empty">Noch niemand angelegt – füge die erste Person hinzu.</div>'}
+    <div id="publicBox"></div>`;
+  renderPublicBox();
   $('#newMusician').addEventListener('click', () => openMusicianDialog(null));
   $('#toggleInactive').addEventListener('click', async () => {
     showInactive = !showInactive;
@@ -1056,6 +1076,36 @@ function renderMusicians() {
   $$('[data-person]').forEach((b) => {
     b.addEventListener('click', () => open(b));
     b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(b); } });
+  });
+}
+
+// Termine für Musiker: geteilter Link + Kalender-Abos (Spiegel auf dem Webspace)
+async function renderPublicBox() {
+  const box = $('#publicBox'); if (!box) return;
+  let st;
+  try { st = await api('GET', '/api/public'); } catch { box.innerHTML = ''; return; }
+  if (!st.enabled) { box.innerHTML = ''; return; }
+  const p = st.push;
+  const pushTxt = !p ? '<span class="chip">noch nicht hochgeladen</span>'
+    : p.ok ? `<span class="chip ${/nicht erreichbar/.test(p.message) ? 'warn' : 'good'}">${esc(p.message)} · ${esc(p.at)}</span>`
+      : `<span class="chip bad">Upload fehlgeschlagen · ${esc(p.at)}</span> <small>${esc(p.message)}</small>`;
+  const copyBtn = (url, label = 'Kopieren') => `<button class="btn" data-copy="${esc(url)}">${label}</button>`;
+  box.innerHTML = `<div class="panel public-box"><div class="panel-h"><h3>Termine für Musiker</h3>
+      <span class="cnt">Stand ${esc(st.stand || '–')} · ${st.upcoming} anstehend/offen${st.hidden ? ` · ${st.hidden} ausgeblendet` : ''}</span></div>
+    <div class="pub-body">
+      <p class="hint">Ein Link für alle – nur in der Band teilen. Zeigt Datum, Status, Was, Ort, Location und Adresse; sonst nichts.</p>
+      <div class="pub-row"><b>Seite</b><code>${esc(st.page_url)}</code>${copyBtn(st.page_url, 'Link kopieren')}<a class="btn" href="/api/public/preview" target="_blank" rel="noopener">Vorschau</a></div>
+      ${st.feeds.map((f) => `<div class="pub-row"><b>Abo: ${esc(f.label)}</b><code>${esc(f.webcal)}</code>${copyBtn(f.webcal)}</div>`).join('')}
+      <div class="pub-row"><b>Upload</b><span>${pushTxt}</span></div>
+      ${st.warnings.length ? `<div class="pub-warn"><b>Angaben fehlen bei:</b> ${st.warnings.map((w) => `<a href="#/gigs/${w.id}">${esc(w.title)}</a> (${esc(w.missing.join(', '))})`).join(' · ')}</div>` : ''}
+      <div class="addrow"><button class="btn danger" id="pubRotate">Neuen Link erzeugen</button><span class="hint">Alter Link und alte Abos funktionieren danach nicht mehr.</span></div>
+    </div></div>`;
+  box.querySelectorAll('[data-copy]').forEach((b) => b.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(b.dataset.copy); toast('Kopiert'); } catch { prompt('Kopieren:', b.dataset.copy); }
+  }));
+  $('#pubRotate').addEventListener('click', async () => {
+    if (!confirm('Wirklich einen neuen Link erzeugen? Der bisherige Link und alle Kalender-Abos hören dann auf zu funktionieren.')) return;
+    try { await api('POST', '/api/public/rotate'); toast('Neuer Link erzeugt – wird gleich hochgeladen'); renderPublicBox(); } catch (e) { toast(e.message, true); }
   });
 }
 
@@ -1121,15 +1171,16 @@ async function loadConfig() {
     $('#brandName').textContent = app;
     $('#brandSub').textContent = band ? `${band} · Budget & Auszahlung` : 'Budget & Auszahlung';
     if (c.initials) $('#brandMark').textContent = c.initials;
+    state.publicEnabled = !!c.public_enabled;
     document.title = band ? `${app} · ${band}` : app;
   } catch { /* Fallback-Texte aus index.html bleiben */ }
 }
 
 async function start() {
   const main = $('#main'); main.innerHTML = '<div class="empty">Lade …</div>';
-  loadConfig();
+  const cfg = loadConfig();
   try {
-    await Promise.all([loadGigs(), loadMusicians()]);
+    await Promise.all([loadGigs(), loadMusicians(), cfg]);
   } catch (e) {
     main.innerHTML = `<div class="empty">${esc(e.message)}<br><br><button class="btn" onclick="location.reload()">Neu laden</button></div>`;
     $('#gigList').innerHTML = '';

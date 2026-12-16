@@ -1,0 +1,10 @@
+[Unit]
+Description=Band Manager – Termin-Spiegel geändert → hochladen
+
+[Path]
+# Der Generator im Container schreibt .stamp als Letztes, wenn sich veröffentlichte Daten geändert haben.
+PathChanged=%h/band-manager-data/public/site/.stamp
+Unit=band-manager-publish.service
+
+[Install]
+WantedBy=default.target

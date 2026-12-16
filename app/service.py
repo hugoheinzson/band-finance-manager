@@ -470,6 +470,7 @@ def _list_item(conn: sqlite3.Connection, g: dict) -> dict:
         "totals": active["totals"] if active else totals([], 0),
         "date_note": g["date_note"], "next_step": g["next_step"], "follow_up": g["follow_up"],
         "contact_name": g["contact_name"], "cancel_reason": g["cancel_reason"],
+        "published": g["published"], "public_title": g["public_title"], "city": g["city"],
         "availability_summary": availability_summary(availability_of(conn, g["id"]), open_slots(conn, g)),
         "tasks_summary": {p: {"done": sum(1 for t in tasks if t["phase"] == p and t["done"]),
                               "total": sum(1 for t in tasks if t["phase"] == p)} for p in TASK_PHASES},
@@ -529,6 +530,8 @@ def create_gig(conn: sqlite3.Connection, data: dict) -> dict:
     )
     gig_id = cur.lastrowid
     extra = {k: data[k] for k in _GIG_TEXT_FIELDS + ("follow_up",) if data.get(k)}
+    if "published" in data and data["published"] is not None:
+        extra["published"] = data["published"]
     if extra:
         _write_gig_fields(conn, gig_id, extra)
     if status == "bestaetigt":
@@ -558,8 +561,9 @@ def create_gig(conn: sqlite3.Connection, data: dict) -> dict:
 
 # Freitextfelder der Planung/Durchführung (alle optional, leer = nicht gesetzt)
 _GIG_TEXT_FIELDS = ("date_note", "contact_name", "contact_email", "contact_phone", "organizer", "source",
-                    "next_step", "doc_url", "cancel_reason", "set_time", "load_in", "tech")
-_GIG_FIELDS = ("title", "date", "venue", "status", "notes", "active_variant_id", "follow_up") + _GIG_TEXT_FIELDS
+                    "next_step", "doc_url", "cancel_reason", "set_time", "load_in", "tech",
+                    "public_title", "city", "location", "address")
+_GIG_FIELDS = ("title", "date", "venue", "status", "notes", "active_variant_id", "follow_up", "published") + _GIG_TEXT_FIELDS
 
 
 def update_gig(conn: sqlite3.Connection, gig_id: int, data: dict) -> dict:
@@ -593,6 +597,8 @@ def _write_gig_fields(conn: sqlite3.Connection, gig_id: int, data: dict) -> None
                 raise Invalid("title darf nicht leer sein")
         elif k == "notes":
             v = v or ""
+        elif k == "published":
+            v = 1 if v in (True, 1, "1", "true", "ja", "yes") else 0
         else:
             v = (v or "").strip()
         sets.append(f"{k} = ?")
@@ -608,7 +614,8 @@ def delete_gig(conn: sqlite3.Connection, gig_id: int) -> None:
 
 
 # Beim Duplizieren übernommen: wer veranstaltet, wie läuft es vor Ort – nicht der Planungsstand.
-_DUPLICATE_FIELDS = ("contact_name", "contact_email", "contact_phone", "organizer", "set_time", "load_in", "tech")
+_DUPLICATE_FIELDS = ("contact_name", "contact_email", "contact_phone", "organizer", "set_time", "load_in", "tech",
+                     "public_title", "city", "location", "address")
 
 
 def duplicate_gig(conn: sqlite3.Connection, gig_id: int, title: str | None = None, date_: str | None = None,

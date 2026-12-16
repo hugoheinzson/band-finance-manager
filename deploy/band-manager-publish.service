@@ -1,0 +1,8 @@
+[Unit]
+Description=Band Manager – Termine für Musiker auf den Webspace laden (rsync über SSH)
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/bin:/usr/bin:/bin:%h/.local/bin
+ExecStart=%h/band-manager/deploy/publish-public.sh
+TimeoutStartSec=5min

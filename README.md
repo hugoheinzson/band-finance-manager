@@ -133,6 +133,7 @@ Point any MCP client at `http://127.0.0.1:8019/mcp` with
 | `mark` | Tick *info* / *invoice* / *paid* for a person, a role, or everyone |
 | `reminder_targets`, `log_reminder` | Who to nudge (missing invoices, or no answer yet for a gig), with contact data and a draft text; log that it was sent |
 | `gig_history` | Audit trail of checkmarks and reminders |
+| `public_page` | Shared gig calendar: link, subscription URLs, upload status, gigs missing public info |
 
 Gigs can be addressed by id or by title, optionally with a year
 (`"Sommerfest 2025"`). Sending the reminder itself is intentionally left to the
@@ -150,6 +151,37 @@ supplies recipients and text.
 | `BANDMANAGER_DATA` | `~/band-manager-data` | Host directory for the SQLite file (compose) |
 | `BANDMANAGER_DB` | `~/band-manager-data/band-manager.db` | Database path (when running without Docker) |
 | `TZ` | `Europe/Berlin` | Container time zone |
+| `BANDMANAGER_PUBLIC_URL` | – | Base URL of the shared gig calendar, e.g. `https://dates.example.org` (empty = feature off) |
+| `BANDMANAGER_FEED_PREFIX` | band name | Prefix in calendar entry titles, e.g. a short band acronym |
+| `BANDMANAGER_PUBLIC_SINCE` | – | Don't publish past gigs before this date (`yyyy-mm-dd`) |
+| `BANDMANAGER_PUBLIC_SSH` | – | Host side: SSH target of the web space (`user@host`) |
+| `BANDMANAGER_PUBLIC_REMOTE_DIR` | – | Host side: document root of the (sub)domain on the web space |
+
+## Shared gig calendar
+
+Musicians get one shared, unlisted link: a small page with upcoming dates and three
+calendar subscriptions – *confirmed only*, *+ requests*, *everything incl. applications*.
+No accounts; the long random path is the secret (rotate it from the Musicians tab).
+
+Only whitelisted fields leave the server: date (or a fuzzy date note), status, a public
+description (`public_title` – never the internal title, which often holds client names),
+town, location and address. Fees, contacts, organiser and notes stay internal. Each gig
+can be hidden (`published = 0`). Cancelled gigs stay in the feed as `[ABGESAGT]` /
+`STATUS:CANCELLED`, so calendars update instead of silently dropping the entry;
+applications are `TRANSP:TRANSPARENT` (shown, but not blocking).
+
+The app stays the single source of truth and can run on a machine that is not always on:
+the container writes a static mirror to `$BANDMANAGER_DATA/public/site/` whenever the
+published content changes, and `deploy/publish-public.sh` (host side, triggered by a
+systemd `.path` unit plus an hourly retry timer) rsyncs it over SSH to any static web
+space. `--delete` only runs in an empty target or one carrying the `.band-manager-mirror`
+marker. Install:
+
+```bash
+cp deploy/band-manager-publish.{service,path,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now band-manager-publish.path band-manager-publish.timer
+```
 
 ## Backup
 

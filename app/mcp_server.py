@@ -18,7 +18,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
 
-from . import service
+from . import public_feed, service
 from .config import API_TOKEN, BAND_NAME, SENDER_NAME
 from .db import tx
 
@@ -177,6 +177,10 @@ def _gig_detail(g: dict) -> str:
     for k, label in _FIELD_LABELS:
         if g.get(k):
             lines.append(f"{label}: {_d(g[k]) if k == 'follow_up' else g[k]}")
+    pub = [x for x in (g.get("public_title"), g.get("city"), g.get("location"), g.get("address")) if x]
+    if g["status"] != "vorlage":
+        lines.append("Für Musiker: " + ("NICHT veröffentlicht" if not g.get("published", 1) else
+                                         (" · ".join(pub) if pub else "veröffentlicht, aber ohne Beschreibung/Ort")))
     lines += ["", *_availability_block(g)]
     if g["tasks"]:
         lines += ["", *_tasks_block(g)]
@@ -299,7 +303,9 @@ def stats() -> str:
 def create_gig(title: str, fee: int = 0, date_iso: str = "", venue: str = "", status: str = "anfrage",
                template: str = "", lineup: str = "core", notes: str = "", date_note: str = "",
                contact_name: str = "", contact_email: str = "", contact_phone: str = "", organizer: str = "",
-               source: str = "", next_step: str = "", follow_up_iso: str = "", doc_url: str = "") -> str:
+               source: str = "", next_step: str = "", follow_up_iso: str = "", doc_url: str = "",
+               public_title: str = "", city: str = "", location: str = "", address: str = "",
+               published: bool = True) -> str:
     """Neuen Gig anlegen – auch schon eine Bewerbung oder Anfrage (Planungsphase). Ohne weitere Angabe wird die
     **Hauptbesetzung** eingeplant (alle Musiker mit Flag „Hauptbesetzung", je mit Rolle und Standardgage) – ihre
     Zusagen stehen dann auf „schwebend". Alternativ aus einer Vorlage / einem früheren Gig.
@@ -324,6 +330,11 @@ def create_gig(title: str, fee: int = 0, date_iso: str = "", venue: str = "", st
         next_step: Was als Nächstes zu tun ist, z. B. "Angebot schicken".
         follow_up_iso: Wiedervorlage yyyy-mm-dd (dann taucht der Gig in pipeline als fällig auf).
         doc_url: Link zum ausführlichen Dossier (z. B. Notizbuch-Seite).
+        public_title: Für Musiker sichtbar – Art/Beschreibung ("Stadtfest", "Hochzeit") – nie Kundennamen.
+        city: Für Musiker sichtbar – Ort.
+        location: Für Musiker sichtbar – Location.
+        address: Für Musiker sichtbar – Adresse.
+        published: false = nicht auf der Termin-Seite der Musiker zeigen.
     """
     template_id = _svc(service.find_gig, template)["id"] if template.strip() else None
     hint = ""
@@ -335,7 +346,9 @@ def create_gig(title: str, fee: int = 0, date_iso: str = "", venue: str = "", st
                                   "lineup": "" if template_id else lineup, "date_note": date_note,
                                   "contact_name": contact_name, "contact_email": contact_email,
                                   "contact_phone": contact_phone, "organizer": organizer, "source": source,
-                                  "next_step": next_step, "follow_up": follow_up_iso or None, "doc_url": doc_url})
+                                  "next_step": next_step, "follow_up": follow_up_iso or None, "doc_url": doc_url,
+                                  "public_title": public_title, "city": city, "location": location,
+                                  "address": address, "published": published})
     return "Gig angelegt.\n\n" + _gig_detail(g) + hint
 
 
@@ -344,7 +357,8 @@ def update_gig(gig: str, title: str = "", date_iso: str = "", venue: str = "", s
                fee: int | None = None, notes: str = "", date_note: str = "", contact_name: str = "",
                contact_email: str = "", contact_phone: str = "", organizer: str = "", source: str = "",
                next_step: str = "", follow_up_iso: str = "", doc_url: str = "", cancel_reason: str = "",
-               set_time: str = "", load_in: str = "", tech: str = "") -> str:
+               set_time: str = "", load_in: str = "", tech: str = "", public_title: str = "", city: str = "",
+               location: str = "", address: str = "", published: bool | None = None) -> str:
     """Gig-Daten ändern: Kopf (Titel, Datum, Ort, Status, Gage der aktiven Variante), Planungsstand (Kontakt,
     nächster Schritt, Wiedervorlage) und Rahmen vor Ort (Spielzeit, Aufbau, Technik).
     Leere Felder bleiben unverändert; "-" löscht ein Textfeld bzw. das Datum.
@@ -373,15 +387,24 @@ def update_gig(gig: str, title: str = "", date_iso: str = "", venue: str = "", s
         set_time: Spielzeit, z. B. "19:00–23:00".
         load_in: Aufbau/Soundcheck, z. B. "Aufbau ab 17:00, Soundcheck 15 min".
         tech: Wer stellt PA/Licht/Bühne/FOH.
+        public_title: Für Musiker sichtbar – Art/Beschreibung, z. B. "Pfingstweinfest", "Hochzeit", "Firmenfeier".
+            Nie Kundennamen; der interne Titel wird nie veröffentlicht.
+        city: Für Musiker sichtbar – Ort, z. B. "Bamberg".
+        location: Für Musiker sichtbar – Location, z. B. "Weingut am Berg".
+        address: Für Musiker sichtbar – Adresse der Location (Straße, PLZ Ort).
+        published: false = Gig nicht auf der Termin-Seite/im Kalender-Abo der Musiker zeigen (Default: true).
     """
     g = _svc(service.find_gig, gig)
     fields = {"title": title, "date": date_iso, "venue": venue, "status": status, "notes": notes,
               "date_note": date_note, "contact_name": contact_name, "contact_email": contact_email,
               "contact_phone": contact_phone, "organizer": organizer, "source": source, "next_step": next_step,
               "follow_up": follow_up_iso, "doc_url": doc_url, "cancel_reason": cancel_reason,
-              "set_time": set_time, "load_in": load_in, "tech": tech}
+              "set_time": set_time, "load_in": load_in, "tech": tech, "public_title": public_title, "city": city,
+              "location": location, "address": address}
     patch = {k: (None if k in ("date", "follow_up") else "") if v.strip() == "-" else v
              for k, v in fields.items() if v and not (k in ("title", "status") and v.strip() == "-")}
+    if published is not None:
+        patch["published"] = bool(published)
     if patch:
         g = _svc(service.update_gig, g["id"], patch)
     if fee is not None:
@@ -777,3 +800,25 @@ def checklist(gig: str, task: str = "", done: bool = True, phase: str = "") -> s
             msg = f"Neuer Punkt angelegt: {'☑' if t['done'] else '☐'} {t['label']} ({t['phase']})\n\n"
         g = _svc(service.get_gig, g["id"])
     return msg + f"**{g['title']}** ({_when(g)})\n" + "\n".join(_tasks_block(g))
+
+
+@mcp.tool
+def public_page() -> str:
+    """Termine für Musiker: geteilter Link zur Termin-Seite und die drei Kalender-Abos (fix / fix + Anfragen /
+    alles inkl. Bewerbungen), Stand des Spiegels, letzter Upload und Gigs, denen Beschreibung oder Ort fehlt.
+    Den Link nur an Bandmitglieder geben. Felder für Musiker setzt update_gig (public_title, city, location,
+    address, published)."""
+    st = public_feed.status()
+    if not st.get("enabled"):
+        return "Termin-Seite ist aus (BANDMANAGER_PUBLIC_URL nicht gesetzt)."
+    lines = [f"Seite für Musiker: {st['page_url']}", "", "Kalender-Abos:"]
+    lines += [f"- {f['label']}: {f['webcal']}" for f in st["feeds"]]
+    lines += ["", f"Stand: {st['stand'] or '–'} · {st['upcoming']} anstehend/offen, {st['count']} insgesamt · "
+                  f"{st['hidden']} ausgeblendet"]
+    p = st.get("push")
+    lines.append("Upload: " + ("noch nie" if not p else f"{'ok' if p.get('ok') else 'FEHLER'} am {p.get('at')}"
+                               + (f" – {p.get('message')}" if p.get("message") and not p.get("ok") else "")))
+    if st["warnings"]:
+        lines += ["", "Fehlende Angaben:"]
+        lines += [f"- {w['title']} (id {w['id']}): {', '.join(w['missing'])}" for w in st["warnings"]]
+    return "\n".join(lines)
