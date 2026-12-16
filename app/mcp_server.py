@@ -804,8 +804,8 @@ def checklist(gig: str, task: str = "", done: bool = True, phase: str = "") -> s
 
 @mcp.tool
 def public_page() -> str:
-    """Termine für Musiker: geteilter Link zur Termin-Seite und die drei Kalender-Abos (fix / fix + Anfragen /
-    alles inkl. Bewerbungen), Stand des Spiegels, letzter Upload und Gigs, denen Beschreibung oder Ort fehlt.
+    """Termine für Musiker: geteilter Link zur Termin-Seite und die drei Kalender-Abos (Fix – verbindlich gebucht / Fix + laufende Anfragen /
+    Alles inkl. unklare Bewerbungen), Stand des Spiegels, letzter Upload und Gigs, denen Beschreibung oder Ort fehlt.
     Den Link nur an Bandmitglieder geben. Felder für Musiker setzt update_gig (public_title, city, location,
     address, published)."""
     st = public_feed.status()

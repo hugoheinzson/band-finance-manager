@@ -41,7 +41,7 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
-GENERATOR_VERSION = 3  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+GENERATOR_VERSION = 4  # hochzählen, wenn sich Seite/Feeds/Assets ändern
 ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
 # Überschrift der Seite (Default: Bandname), z. B. in der Schreibweise des Logos
 PUBLIC_TITLE = os.getenv("BANDMANAGER_PUBLIC_TITLE", "") or config.BAND_NAME
@@ -110,9 +110,9 @@ def rotate_token() -> str:
 LEVEL = {"bestaetigt": 1, "abgerechnet": 1, "angebot": 2, "anfrage": 2, "bewerbung": 3}
 LABEL = {1: "Fix", 2: "Anfrage", 3: "Bewerbung"}
 FEEDS = (
-    ("fix", 1, "nur fixe Termine"),
-    ("anfragen", 2, "fix + Anfragen"),
-    ("alle", 3, "alles inkl. Bewerbungen"),
+    ("fix", 1, "Fix – verbindlich gebucht"),
+    ("anfragen", 2, "Fix + laufende Anfragen"),
+    ("alle", 3, "Alles (inkl. unklare Bewerbungen)"),
 )
 
 
@@ -358,7 +358,7 @@ details.fold[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}
 padding:8px 12px;border-radius:3px;border:1px solid var(--acc);background:transparent;color:var(--acc);text-decoration:none;cursor:pointer}
 .btn.p,.feed a.p{background:var(--acc);color:var(--acc-ink)}
 .filters{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0 4px}
-.filters button{font:inherit;font-weight:800;font-size:12px;letter-spacing:.05em;text-transform:uppercase;padding:7px 12px;
+.filters button{font:inherit;font-weight:800;font-size:11px;letter-spacing:.04em;text-transform:uppercase;padding:7px 11px;text-align:left;
 border-radius:20px;border:1px solid rgba(184,147,63,.6);background:transparent;color:var(--acc);cursor:pointer}
 .filters button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink)}
 h2.m{display:flex;align-items:center;gap:12px;font-size:14px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
@@ -431,13 +431,12 @@ def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes]
             '<details class="fold"><summary>📅 In den eigenen Kalender</summary><div class="fold-body">'
             '<p>Einmal abonnieren – Änderungen, neue Termine und Absagen kommen dann von selbst. '
             'Apple aktualisiert etwa stündlich, Google teils erst nach einigen Stunden. '
-            '„Fix + Anfragen“ ist für die meisten die richtige Wahl.</p>'
+            '„Fix + laufende Anfragen“ ist für die meisten die richtige Wahl.</p>'
             f'{"".join(feeds)}</div></details>',
             _INSTALL,
             '<div class="filters" role="group" aria-label="Anzeigen">'
-            '<button type="button" data-max="1">Nur fix</button>'
-            '<button type="button" data-max="2">Mit Anfragen</button>'
-            '<button type="button" data-max="3">Alles</button></div>']
+            + "".join(f'<button type="button" data-max="{lvl}">{_esc(lbl)}</button>' for _, lvl, lbl in FEEDS)
+            + '</div>']
     body.append(_group_by_month(upcoming) if upcoming else '<p class="note">Gerade keine anstehenden Termine.</p>')
     if undated:
         body.append('<h2 class="m">Noch ohne festes Datum</h2><ul class="list">' + "".join(map(_card, undated)) + "</ul>")
