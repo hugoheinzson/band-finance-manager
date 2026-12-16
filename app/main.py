@@ -87,6 +87,12 @@ def index():
     return FileResponse(WEB_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
+@app.get("/api/brand", include_in_schema=False)
+def brand():
+    """Ob ein eigenes Logo hinterlegt ist – dann zeigt die Seitenleiste es statt der Initialen."""
+    return {"logo": "/icons/icon-192.png" if _brand("icon-192.png") else None}
+
+
 @app.get("/icons/{name}", include_in_schema=False)
 def icon(name: str):
     p = _brand(name) or (WEB_DIR / "icons" / name)

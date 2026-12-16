@@ -1172,6 +1172,8 @@ async function loadConfig() {
     $('#brandName').textContent = app;
     $('#brandSub').textContent = band ? `${band} · Budget & Auszahlung` : 'Budget & Auszahlung';
     if (c.initials) $('#brandMark').textContent = c.initials;
+    const b = await api('GET', '/api/brand').catch(() => null);
+    if (b?.logo) { const m = $('#brandMark'); m.textContent = ''; m.classList.add('logo'); m.innerHTML = `<img src="${b.logo}" alt="">`; }
     state.publicEnabled = !!c.public_enabled;
     document.title = band ? `${app} · ${band}` : app;
   } catch { /* Fallback-Texte aus index.html bleiben */ }
