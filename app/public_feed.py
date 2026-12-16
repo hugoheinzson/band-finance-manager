@@ -41,7 +41,7 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
-GENERATOR_VERSION = 8  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+GENERATOR_VERSION = 9  # hochzählen, wenn sich Seite/Feeds/Assets ändern
 ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
 # Überschrift der Seite (Default: Bandname), z. B. in der Schreibweise des Logos
 PUBLIC_TITLE = os.getenv("BANDMANAGER_PUBLIC_TITLE", "") or config.BAND_NAME
@@ -328,12 +328,15 @@ def _esc(s: str) -> str:
     return html.escape(s or "", quote=True)
 
 
-def _card(e: dict) -> str:
+def _card(e: dict, lang: str = "de") -> str:
+    en = lang == "en"
     if e["date"]:
         d = date.fromisoformat(e["date"])
-        when = f'<div class="d"><b>{d.day}</b><span>{_MON[d.month - 1][:3]}</span><small>{_WD[d.weekday()]}</small></div>'
+        mon = (_MON_EN if en else _MON)[d.month - 1][:3]
+        wd = (_WD_EN if en else _WD)[d.weekday()]
+        when = f'<div class="d"><b>{d.day}</b><span>{mon}</span><small>{wd}</small></div>'
     else:
-        when = '<div class="d open"><b>?</b><span>offen</span></div>'
+        when = f'<div class="d open"><b>?</b><span>{_t(lang, "offen", "tbd")}</span></div>'
     where = []
     if e["location"]:
         where.append(f"<span>{_esc(e['location'])}</span>")
@@ -346,30 +349,62 @@ def _card(e: dict) -> str:
     note = f'<div class="note">{_esc(e["date_note"])}</div>' if e["date_note"] else ""
     loc = f'<div class="loc">{" · ".join(where)}</div>' if where else ""
     if e["tech_company"]:
-        note = f'<div class="tech">Technik: {_esc(e["tech_company"])}</div>' + note
+        note = f'<div class="tech">{_t(lang, "Technik", "Tech")}: {_esc(e["tech_company"])}</div>' + note
     if e["lineup"]:
         items = "".join(
-            f'<li class="{_esc(x["status"] or "none")}"><span class="r">{_esc(x["role"] or "–")}</span>'
-            f'<span class="n">{_esc(x["name"]) or "<i>offen</i>"}{" <small>angefragt</small>" if x["extra"] else ""}</span>'
-            f'<span class="s" title="{_esc(AV_LABEL.get(x["status"], ""))}">{_AV_ICON.get(x["status"], "")}</span></li>'
+            f'<li class="{_esc(x["status"] or "none")}"><span class="r">{_esc(_role(x["role"], lang) or "–")}</span>'
+            f'<span class="n">{_esc(x["name"]) or "<i>" + _t(lang, "offen", "open") + "</i>"}'
+            f'{" <small>" + _t(lang, "angefragt", "asked") + "</small>" if x["extra"] else ""}</span>'
+            f'<span class="s" title="{_esc((AV_LABEL_EN if en else AV_LABEL).get(x["status"], ""))}">'
+            f'{_AV_ICON.get(x["status"], "")}</span></li>'
             for x in e["lineup"])
-        note += (f'<details class="crew"><summary>Besetzung · {_esc(_crew_count(e["lineup"]))}</summary>'
-                 f'<ul>{items}</ul></details>')
+        note += (f'<details class="crew"><summary>{_t(lang, "Besetzung", "Line-up")} · '
+                 f'{_esc(_crew_count(e["lineup"], lang))}</summary><ul>{items}</ul></details>')
     return (f'<li class="g {e["status"]}" data-level="{e["level"]}">{when}<div class="b">'
-            f'<div class="t"><span class="badge {e["status"]}">{_esc(e["status_label"])}</span>'
-            f'<h3>{_esc(e["title"])}</h3></div>'
-            f'<div class="w">{_esc(e["city"]) or "Ort offen"}</div>{loc}{note}</div></li>')
+            f'<div class="t"><span class="badge {e["status"]}">'
+            f'{_esc(STATUS_EN[e["status"]] if en else e["status_label"])}</span>'
+            f'<h3>{_esc(e["title"] if not (en and e["title"] == "Auftritt") else "Gig")}</h3></div>'
+            f'<div class="w">{_esc(e["city"]) or _t(lang, "Ort offen", "Place tbd")}</div>{loc}{note}</div></li>')
 
 
 _AV_ICON = {"yes": "✓", "maybe": "!", "pending": "?", "no": "✕", "unbesetzt": "", "": ""}
 
+# Englische Fassung der Seite (en.html) – Kalender-Feeds bleiben deutsch.
+_MON_EN = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
+           "November", "December")
+_WD_EN = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+STATUS_EN = {"fix": "Confirmed", "anfrage": "Request", "bewerbung": "Applied", "abgesagt": "Cancelled"}
+AV_LABEL_EN = {"yes": "confirmed", "maybe": "tentative", "pending": "no answer yet", "no": "can't make it"}
+FEEDS_EN = {"fix": "Confirmed", "anfragen": "Confirmed + open requests", "alle": "Everything (incl. long-shot applications)"}
+ROLE_EN = {"gesang": "Vocals", "sänger": "Vocals", "sängerin": "Vocals", "gitarre": "Guitar", "trompete": "Trumpet",
+           "posaune": "Trombone", "saxophon": "Sax", "schlagzeug": "Drums", "technik": "Tech", "licht": "Lights",
+           "ton": "Sound", "tontechnik": "Sound", "keyboard": "Keys", "klavier": "Piano"}
 
-def _crew_count(lineup: list[dict]) -> str:
+
+def _t(lang: str, de: str, en: str) -> str:
+    return en if lang == "en" else de
+
+
+def _role(role: str, lang: str) -> str:
+    return ROLE_EN.get(role.strip().lower(), role) if lang == "en" else role
+
+
+def _stand(stand: str, lang: str) -> str:
+    if lang != "en":
+        return stand.replace(" Uhr", "")
+    try:
+        dt = datetime.strptime(stand, "%d.%m.%Y, %H:%M Uhr")
+    except ValueError:
+        return stand
+    return f"{dt.day} {_MON_EN[dt.month - 1][:3]} {dt.year}, {dt:%H:%M}"
+
+
+def _crew_count(lineup: list[dict], lang: str = "de") -> str:
     planned = [x for x in lineup if not x["extra"]]
     yes = sum(1 for x in planned if x["status"] == "yes")
     if not any(x["status"] for x in planned):
-        return f"{len(planned)} Personen geplant"
-    return f"{yes} von {len(planned)} zugesagt"
+        return _t(lang, f"{len(planned)} Personen geplant", f"{len(planned)} planned")
+    return _t(lang, f"{yes} von {len(planned)} zugesagt", f"{yes} of {len(planned)} confirmed")
 
 
 def _av_suffix(x: dict) -> str:
@@ -377,7 +412,7 @@ def _av_suffix(x: dict) -> str:
     return (f" ({lbl})" if lbl else "") + (" – zusätzlich angefragt" if x["extra"] else "")
 
 
-def _group_by_month(entries: list[dict]) -> str:
+def _group_by_month(entries: list[dict], lang: str = "de") -> str:
     out, cur = [], None
     for e in entries:
         d = date.fromisoformat(e["date"])
@@ -385,9 +420,9 @@ def _group_by_month(entries: list[dict]) -> str:
         if key != cur:
             if cur is not None:
                 out.append("</ul>")
-            out.append(f'<h2 class="m">{_MON[d.month - 1]} {d.year}</h2><ul class="list">')
+            out.append(f'<h2 class="m">{(_MON_EN if lang == "en" else _MON)[d.month - 1]} {d.year}</h2><ul class="list">')
             cur = key
-        out.append(_card(e))
+        out.append(_card(e, lang))
     if cur is not None:
         out.append("</ul>")
     return "".join(out)
@@ -403,7 +438,10 @@ b,strong{font-weight:800}
 main{max-width:720px;margin:0 auto;padding:0 16px 60px}
 .top{display:flex;align-items:center;gap:12px;padding:12px 0 10px;margin-bottom:12px;border-bottom:1px solid rgba(184,147,63,.55)}
 .top .logo{flex:0 0 auto;width:52px;height:52px;object-fit:contain}
-.top .tt{min-width:0}
+.top .tt{min-width:0;flex:1}
+.lang{flex:0 0 auto;align-self:flex-start;display:flex;border:1px solid rgba(184,147,63,.6);border-radius:20px;overflow:hidden}
+.lang a{font-size:11px;font-weight:800;letter-spacing:.06em;padding:5px 9px;color:var(--acc);text-decoration:none}
+.lang a[aria-current=true]{background:var(--acc);color:var(--acc-ink)}
 .top h1{margin:0;font-size:19px;line-height:1.2;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
 .top .sub{margin:2px 0 0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--on-dark-mut)}
 details.fold{background:var(--panel);border:1px solid rgba(184,147,63,.35);border-radius:6px;margin:0 0 10px}
@@ -472,8 +510,11 @@ document.querySelectorAll('h2.m').forEach(h=>{const ul=h.nextElementSibling;h.cl
 try{localStorage.setItem('termine-filter',max)}catch(e){}}
 btns.forEach(b=>b.addEventListener('click',()=>apply(+b.dataset.max)));
 let m=3;try{m=+(localStorage.getItem('termine-filter')||3)}catch(e){}apply(m);
+const L=document.body.dataset.lang||'de';
+document.querySelectorAll('.lang a').forEach(a=>a.addEventListener('click',()=>{try{localStorage.setItem('termine-lang',a.dataset.lang)}catch(e){}}));
+try{if(L==='de'&&localStorage.getItem('termine-lang')==='en')location.replace('en.html')}catch(e){}
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
-try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Kopiert ✓'}catch(e){prompt('Adresse kopieren:',b.dataset.copy)}}));
+try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent=L==='en'?'Copied ✓':'Kopiert ✓'}catch(e){prompt(L==='en'?'Copy link:':'Adresse kopieren:',b.dataset.copy)}}));
 const ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1),andr=/Android/.test(ua);
 const inst=document.querySelector('.install');
 if(inst){const sec=inst.querySelector(ios?'[data-os=ios]':andr?'[data-os=android]':null);
@@ -485,45 +526,66 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{scope:
 """
 
 
-def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes] | None = None) -> str:
+def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes] | None = None,
+         lang: str = "de") -> str:
     theme = theme or {}
+    en = lang == "en"
     upcoming = [e for e in entries if e["date"] and not e["past"]]
     undated = [e for e in entries if not e["date"]]
     past = sorted((e for e in entries if e["past"]), key=lambda e: e["date"], reverse=True)
+    label = {f: (FEEDS_EN[f] if en else lbl) for f, _, lbl in FEEDS}
     feeds = []
-    for f, _, lbl in FEEDS:
+    for f, _, _ in FEEDS:
         https = f"{base_url}/{f}.ics"
         webcal = "webcal://" + https.split("://", 1)[1]
         google = "https://calendar.google.com/calendar/r?cid=" + quote(webcal, safe="")
-        feeds.append(f'<div class="feed"><b>{_esc(lbl[0].upper() + lbl[1:])}</b>'
-                     f'<a class="p" href="{_esc(webcal)}">Abonnieren</a>'
+        feeds.append(f'<div class="feed"><b>{_esc(label[f])}</b>'
+                     f'<a class="p" href="{_esc(webcal)}">{_t(lang, "Abonnieren", "Subscribe")}</a>'
                      f'<a href="{_esc(google)}" target="_blank" rel="noopener noreferrer">Google</a>'
-                     f'<button type="button" data-copy="{_esc(https)}">Adresse kopieren</button></div>')
+                     f'<button type="button" data-copy="{_esc(https)}">{_t(lang, "Adresse kopieren", "Copy link")}</button></div>')
     title = _esc(PUBLIC_TITLE)
     logo = next((n for n in ("logo.svg", "logo.png", "logo.webp") if n in theme), None)
     logo_html = f'<img class="logo" src="theme/{logo}" alt="{title}">' if logo else ""
+    switch = ('<nav class="lang" aria-label="Sprache / Language">'
+              f'<a href="./" data-lang="de" {"" if en else "aria-current=true"}>DE</a>'
+              f'<a href="en.html" data-lang="en" {"aria-current=true" if en else ""}>EN</a></nav>')
     body = [f'<header class="top">{logo_html}'
-            f'<div class="tt"><h1>{title}</h1><p class="sub">Termine · Stand {_esc(stand)}</p></div></header>',
-            '<details class="fold"><summary>📅 In den eigenen Kalender</summary><div class="fold-body">'
-            '<p>Einmal abonnieren – Änderungen, neue Termine und Absagen kommen dann von selbst. '
-            'Apple aktualisiert etwa stündlich, Google teils erst nach einigen Stunden. '
-            '„Fix + laufende Anfragen“ ist für die meisten die richtige Wahl.</p>'
-            f'{"".join(feeds)}</div></details>',
-            _INSTALL,
-            '<div class="filters" role="group" aria-label="Anzeigen">'
-            + "".join(f'<button type="button" data-max="{lvl}">{_esc(lbl)}</button>' for _, lvl, lbl in FEEDS)
+            f'<div class="tt"><h1>{title}</h1><p class="sub">{_t(lang, "Termine · Stand", "Gigs · updated")} '
+            f'{_esc(_stand(stand, lang))}</p></div>{switch}</header>',
+            f'<details class="fold"><summary>📅 {_t(lang, "In den eigenen Kalender", "Add to your calendar")}</summary>'
+            '<div class="fold-body"><p>'
+            + _t(lang, 'Einmal abonnieren – Änderungen, neue Termine und Absagen kommen dann von selbst. '
+                       'Apple aktualisiert etwa stündlich, Google teils erst nach einigen Stunden. '
+                       '„Fix + laufende Anfragen“ ist für die meisten die richtige Wahl.',
+                 'Subscribe once – changes, new gigs and cancellations then show up by themselves. '
+                 'Apple refreshes about hourly, Google sometimes only after a few hours. '
+                 '“Confirmed + open requests” is the right choice for most of us. '
+                 'Calendar entries are in German.')
+            + f'</p>{"".join(feeds)}</div></details>',
+            _install(lang),
+            f'<div class="filters" role="group" aria-label="{_t(lang, "Anzeigen", "Show")}">'
+            + "".join(f'<button type="button" data-max="{lvl}">{_esc(label[f])}</button>' for f, lvl, _ in FEEDS)
             + '</div>']
-    body.append(_group_by_month(upcoming) if upcoming else '<p class="note">Gerade keine anstehenden Termine.</p>')
+    body.append(_group_by_month(upcoming, lang) if upcoming else
+                f'<p class="note">{_t(lang, "Gerade keine anstehenden Termine.", "No upcoming gigs right now.")}</p>')
     if undated:
-        body.append('<h2 class="m">Noch ohne festes Datum</h2><ul class="list">' + "".join(map(_card, undated)) + "</ul>")
+        body.append(f'<h2 class="m">{_t(lang, "Noch ohne festes Datum", "No fixed date yet")}</h2><ul class="list">'
+                    + "".join(_card(e, lang) for e in undated) + "</ul>")
     if past:
-        body.append(f'<details class="past"><summary>Vergangene Termine ({len(past)})</summary>{_group_by_month(past)}</details>')
-    body.append('<p class="legend"><b>Fix</b> = gebucht · <b>Anfrage</b> = Veranstalter ist dran, noch nicht sicher · '
-                '<b>Bewerbung</b> = wir haben uns beworben, eher unwahrscheinlich – gern vormerken, nicht blocken · '
-                '<b>Abgesagt</b> = findet ohne uns statt.<br>Besetzung: ✓ zugesagt · ! mit Vorbehalt · ? noch offen · ✕ kann nicht.'
-                '</p><p class="secret">Nur für die Band –<br>Link bitte nicht weitergeben.</p>')
+        body.append(f'<details class="past"><summary>{_t(lang, "Vergangene Termine", "Past gigs")} ({len(past)})</summary>'
+                    f'{_group_by_month(past, lang)}</details>')
+    body.append('<p class="legend">' + _t(
+        lang,
+        '<b>Fix</b> = gebucht · <b>Anfrage</b> = Veranstalter ist dran, noch nicht sicher · '
+        '<b>Bewerbung</b> = wir haben uns beworben, eher unwahrscheinlich – gern vormerken, nicht blocken · '
+        '<b>Abgesagt</b> = findet ohne uns statt.<br>Besetzung: ✓ zugesagt · ! mit Vorbehalt · ? noch offen · ✕ kann nicht.',
+        '<b>Confirmed</b> = booked · <b>Request</b> = organiser is interested, not certain yet · '
+        '<b>Applied</b> = we applied, rather unlikely – note it, but don’t block the date · '
+        '<b>Cancelled</b> = happening without us.<br>Line-up: ✓ confirmed · ! tentative · ? no answer yet · ✕ can’t make it.')
+        + '</p><p class="secret">' + _t(lang, 'Nur für die Band –<br>Link bitte nicht weitergeben.',
+                                        'Band only –<br>please don’t share this link.') + '</p>')
     css_link = '<link rel="stylesheet" href="theme/theme.css">' if "theme.css" in theme else ""
-    return ("<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">"
+    return (f"<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\">"
             "<link rel=\"manifest\" href=\"manifest.webmanifest\">"
@@ -534,11 +596,31 @@ def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes]
             "<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black\">"
             "<meta name=\"mobile-web-app-capable\" content=\"yes\">"
             f"<meta name=\"apple-mobile-web-app-title\" content=\"{_esc(_short_name())}\">"
-            f"<title>{title} – Termine</title><style>{_CSS}</style>{css_link}</head><body><main>"
+            f"<title>{title} – {_t(lang, 'Termine', 'Gigs')}</title><style>{_CSS}</style>{css_link}</head>"
+            f"<body data-lang=\"{lang}\"><main>"
             + "".join(body) + f"</main><script>{_JS}</script></body></html>\n")
 
 
-_INSTALL = """<details class="fold install"><summary>📱 Als App aufs Handy</summary><div class="fold-body">
+def _install(lang: str) -> str:
+    if lang != "en":
+        return _INSTALL_DE
+    return """<details class="fold install"><summary>📱 Install as an app</summary><div class="fold-body">
+<p>The page then sits on your home screen like an app and shows the latest state even offline.
+For gigs in your own calendar, still <b>subscribe</b> once above – ideally before, right in the browser.</p>
+<div data-os="ios"><h3>iPhone / iPad</h3><ol>
+<li>Open this page in <b>Safari</b>.</li>
+<li>Tap <b>Share</b> at the bottom (iPad: top right) – the square with the arrow pointing up.</li>
+<li>Scroll down, choose <b>“Add to Home Screen”</b>, then <b>“Add”</b>.</li></ol>
+<p class="hide" data-hint="safari">You’re not in Safari right now: copy the link and open it in Safari. In Chrome on iPhone it also works via Share → “Add to Home Screen” (iOS 16.4+).</p></div>
+<div data-os="android"><h3>Android</h3><ol>
+<li>Open this page in <b>Chrome</b>.</li>
+<li>Tap <b>⋮</b> at the top right.</li>
+<li>Choose <b>“Install app”</b> or <b>“Add to Home screen”</b> and confirm.</li></ol>
+<button type="button" class="btn p hide" id="installBtn">Install now</button></div>
+</div></details>"""
+
+
+_INSTALL_DE = """<details class="fold install"><summary>📱 Als App aufs Handy</summary><div class="fold-body">
 <p>Dann liegt die Seite wie eine App auf dem Startbildschirm und zeigt den letzten Stand auch ohne Netz.
 Für Termine im eigenen Kalender trotzdem oben einmal <b>abonnieren</b> – am besten vorher, direkt im Browser.</p>
 <div data-os="ios"><h3>iPhone / iPad</h3><ol>
@@ -572,7 +654,7 @@ def _service_worker(stamp: str) -> str:
     # Netz zuerst (immer aktueller Stand), Cache nur als Rückfall ohne Empfang. ICS-Abos gehen nie über den Cache.
     return f"""/* Termine – Service Worker ({stamp}) */
 const C='termine-v{GENERATOR_VERSION}';
-const SHELL=['./','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
+const SHELL=['./','en.html','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
 self.addEventListener('install',e=>{{e.waitUntil(caches.open(C).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))}});
 self.addEventListener('activate',e=>{{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))}});
 self.addEventListener('fetch',e=>{{const u=new URL(e.request.url);
@@ -622,6 +704,7 @@ def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str | bytes],
         "index.html": _ROOT_INDEX,
         ".htaccess": _ROOT_HTACCESS,
         f"{tok}/index.html": page(entries, base, stand, theme),
+        f"{tok}/en.html": page(entries, base, stand, theme, lang="en"),
         f"{tok}/termine.json": json.dumps({"band": config.BAND_NAME, "stand": stand, "termine": [
             {k: e[k] for k in ("date", "date_note", "status", "title", "city", "location", "address", "tech_company",
                                "lineup")} for e in entries]},
