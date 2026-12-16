@@ -56,8 +56,9 @@ const FIELDS = {
   city: { label: 'Ort', ph: 'z. B. Bamberg' },
   location: { label: 'Location', ph: 'z. B. Weingut am Berg' },
   address: { label: 'Adresse', ph: 'Straße, PLZ Ort' },
+  tech_company: { label: 'Technik-Firma', ph: 'z. B. Verleih / Firma – ohne Preise' },
 };
-const PUBLIC_FIELDS = ['public_title', 'city', 'location', 'address'];
+const PUBLIC_FIELDS = ['public_title', 'city', 'location', 'address', 'tech_company'];
 const PHASE_FIELDS = {
   planung: ['next_step', 'follow_up', 'date_note', 'contact_name', 'contact_email', 'contact_phone', 'organizer', 'source', 'set_time', 'tech', 'doc_url'],
   durchfuehrung: ['set_time', 'load_in', 'tech', 'contact_name', 'contact_email', 'contact_phone', 'organizer', 'doc_url'],
@@ -451,7 +452,7 @@ function publicPanel(g) {
   return `<div class="panel"><div class="panel-h"><h3>Für Musiker</h3>
       <label class="cnt pub-toggle"><input type="checkbox" id="pubToggle" ${on ? 'checked' : ''}> auf der Termin-Seite zeigen</label></div>
     ${on ? `<dl class="kv">${PUBLIC_FIELDS.map(row).join('')}</dl>
-      <div class="addrow"><span class="hint">${missing ? '⚠ Was oder Ort fehlt – Musiker sehen sonst nur „Auftritt“. ' : ''}Titel, Gage, Kontakte und Notizen bleiben intern.</span></div>`
+      <div class="addrow"><span class="hint">${missing ? '⚠ Was oder Ort fehlt – Musiker sehen sonst nur „Auftritt“. ' : ''}Dazu Besetzung + Zusagen (nur Rufnamen). Titel, Gagen, Kontakte und Notizen bleiben intern.</span></div>`
     : '<div class="addrow"><span class="hint">Erscheint weder auf der Termin-Seite noch im Kalender-Abo.</span></div>'}</div>`;
 }
 

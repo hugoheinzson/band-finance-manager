@@ -177,7 +177,8 @@ def _gig_detail(g: dict) -> str:
     for k, label in _FIELD_LABELS:
         if g.get(k):
             lines.append(f"{label}: {_d(g[k]) if k == 'follow_up' else g[k]}")
-    pub = [x for x in (g.get("public_title"), g.get("city"), g.get("location"), g.get("address")) if x]
+    pub = [x for x in (g.get("public_title"), g.get("city"), g.get("location"), g.get("address"),
+                       f"Technik: {g['tech_company']}" if g.get("tech_company") else "") if x]
     if g["status"] != "vorlage":
         lines.append("Für Musiker: " + ("NICHT veröffentlicht" if not g.get("published", 1) else
                                          (" · ".join(pub) if pub else "veröffentlicht, aber ohne Beschreibung/Ort")))
@@ -358,7 +359,7 @@ def update_gig(gig: str, title: str = "", date_iso: str = "", venue: str = "", s
                contact_email: str = "", contact_phone: str = "", organizer: str = "", source: str = "",
                next_step: str = "", follow_up_iso: str = "", doc_url: str = "", cancel_reason: str = "",
                set_time: str = "", load_in: str = "", tech: str = "", public_title: str = "", city: str = "",
-               location: str = "", address: str = "", published: bool | None = None) -> str:
+               location: str = "", address: str = "", tech_company: str = "", published: bool | None = None) -> str:
     """Gig-Daten ändern: Kopf (Titel, Datum, Ort, Status, Gage der aktiven Variante), Planungsstand (Kontakt,
     nächster Schritt, Wiedervorlage) und Rahmen vor Ort (Spielzeit, Aufbau, Technik).
     Leere Felder bleiben unverändert; "-" löscht ein Textfeld bzw. das Datum.
@@ -392,6 +393,7 @@ def update_gig(gig: str, title: str = "", date_iso: str = "", venue: str = "", s
         city: Für Musiker sichtbar – Ort, z. B. "Bamberg".
         location: Für Musiker sichtbar – Location, z. B. "Weingut am Berg".
         address: Für Musiker sichtbar – Adresse der Location (Straße, PLZ Ort).
+        tech_company: Für Musiker sichtbar – Technik-Firma/Verleih, z. B. "Showtechnik Example". Ohne Preise.
         published: false = Gig nicht auf der Termin-Seite/im Kalender-Abo der Musiker zeigen (Default: true).
     """
     g = _svc(service.find_gig, gig)
@@ -400,7 +402,7 @@ def update_gig(gig: str, title: str = "", date_iso: str = "", venue: str = "", s
               "contact_phone": contact_phone, "organizer": organizer, "source": source, "next_step": next_step,
               "follow_up": follow_up_iso, "doc_url": doc_url, "cancel_reason": cancel_reason,
               "set_time": set_time, "load_in": load_in, "tech": tech, "public_title": public_title, "city": city,
-              "location": location, "address": address}
+              "location": location, "address": address, "tech_company": tech_company}
     patch = {k: (None if k in ("date", "follow_up") else "") if v.strip() == "-" else v
              for k, v in fields.items() if v and not (k in ("title", "status") and v.strip() == "-")}
     if published is not None:
@@ -804,7 +806,7 @@ def checklist(gig: str, task: str = "", done: bool = True, phase: str = "") -> s
 
 @mcp.tool
 def public_page() -> str:
-    """Termine für Musiker: geteilter Link zur Termin-Seite und die drei Kalender-Abos (Fix – verbindlich gebucht / Fix + laufende Anfragen /
+    """Termine für Musiker: geteilter Link zur Termin-Seite und die drei Kalender-Abos (Fix / Fix + laufende Anfragen /
     Alles inkl. unklare Bewerbungen), Stand des Spiegels, letzter Upload und Gigs, denen Beschreibung oder Ort fehlt.
     Den Link nur an Bandmitglieder geben. Felder für Musiker setzt update_gig (public_title, city, location,
     address, published)."""

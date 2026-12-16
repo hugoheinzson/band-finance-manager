@@ -74,6 +74,7 @@ Gig {                         // Detail
   "set_time": "19:00–23:00", "load_in": "ab 17:00", "tech": "PA vom Veranstalter",
   "published": 1,            // 0 = nicht auf der Termin-Seite der Musiker
   "public_title": "Stadtfest", "city": "Bamberg", "location": "Marktplatz", "address": "",  // für Musiker sichtbar
+  "tech_company": "",        // Technik-Firma, für Musiker sichtbar (ohne Preise); dazu Besetzung + Zusagen nur mit Rufnamen
   "availability": [Availability, …],
   "availability_summary": AvailabilitySummary,
   "tasks": [Task, …],
@@ -173,7 +174,7 @@ Task {                        // Checkliste
 ### Termine für Musiker
 Ein statischer Spiegel (Seite + drei ICS-Abos) unter einem geheimen Pfad, siehe README „Shared gig calendar“.
 Veröffentlicht werden nur `date`/`date_note`, der Status (fix/anfrage/bewerbung/abgesagt) sowie
-`public_title`, `city`, `location`, `address` – und nur für Gigs mit `published = 1`.
+`public_title`, `city`, `location`, `address`, `tech_company` und die Besetzung mit Zusagen (Rolle + Rufname/Spitzname) – und nur für Gigs mit `published = 1`.
 - `GET /api/public` → `{enabled, page_url, feeds:[{key,label,url,webcal}], stand, count, upcoming, hidden, push, warnings:[{id,title,missing}]}`
 - `POST /api/public/rotate` → neuer geheimer Pfad (alter Link + Abos sterben beim nächsten Upload)
 - `GET /api/public/preview` → die Musiker-Seite als HTML (lokal, zum Prüfen)

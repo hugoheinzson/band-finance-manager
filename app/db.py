@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS gigs (
     city              TEXT NOT NULL DEFAULT '',  -- Ort
     location          TEXT NOT NULL DEFAULT '',  -- Location, z. B. „Weingut am Berg“
     address           TEXT NOT NULL DEFAULT '',  -- Adresse der Location
+    tech_company      TEXT NOT NULL DEFAULT '',  -- Technik-Firma / Verleih (für Musiker sichtbar, ohne Preise)
     created_at        TEXT NOT NULL DEFAULT (datetime('now','localtime')),
     updated_at        TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
@@ -146,7 +147,7 @@ CREATE INDEX IF NOT EXISTS idx_items_musician ON line_items(musician_id);
 CREATE INDEX IF NOT EXISTS idx_events_gig ON events(gig_id);
 """
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Neues gigs-Schema für die Migration 4 → 5 (CHECK auf status entfällt, neue Spalten).
 GIGS_TABLE_V5 = """CREATE TABLE gigs_new (
@@ -189,6 +190,7 @@ MIGRATIONS = {
         "ALTER TABLE gigs ADD COLUMN city TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE gigs ADD COLUMN location TEXT NOT NULL DEFAULT ''",
         "ALTER TABLE gigs ADD COLUMN address TEXT NOT NULL DEFAULT ''"],
+    6: ["ALTER TABLE gigs ADD COLUMN tech_company TEXT NOT NULL DEFAULT ''"],
 }
 
 

@@ -562,7 +562,7 @@ def create_gig(conn: sqlite3.Connection, data: dict) -> dict:
 # Freitextfelder der Planung/Durchführung (alle optional, leer = nicht gesetzt)
 _GIG_TEXT_FIELDS = ("date_note", "contact_name", "contact_email", "contact_phone", "organizer", "source",
                     "next_step", "doc_url", "cancel_reason", "set_time", "load_in", "tech",
-                    "public_title", "city", "location", "address")
+                    "public_title", "city", "location", "address", "tech_company")
 _GIG_FIELDS = ("title", "date", "venue", "status", "notes", "active_variant_id", "follow_up", "published") + _GIG_TEXT_FIELDS
 
 
@@ -615,7 +615,7 @@ def delete_gig(conn: sqlite3.Connection, gig_id: int) -> None:
 
 # Beim Duplizieren übernommen: wer veranstaltet, wie läuft es vor Ort – nicht der Planungsstand.
 _DUPLICATE_FIELDS = ("contact_name", "contact_email", "contact_phone", "organizer", "set_time", "load_in", "tech",
-                     "public_title", "city", "location", "address")
+                     "public_title", "city", "location", "address", "tech_company")
 
 
 def duplicate_gig(conn: sqlite3.Connection, gig_id: int, title: str | None = None, date_: str | None = None,

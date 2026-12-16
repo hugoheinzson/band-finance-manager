@@ -41,7 +41,7 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
-GENERATOR_VERSION = 4  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+GENERATOR_VERSION = 6  # hochzählen, wenn sich Seite/Feeds/Assets ändern
 ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
 # Überschrift der Seite (Default: Bandname), z. B. in der Schreibweise des Logos
 PUBLIC_TITLE = os.getenv("BANDMANAGER_PUBLIC_TITLE", "") or config.BAND_NAME
@@ -110,7 +110,7 @@ def rotate_token() -> str:
 LEVEL = {"bestaetigt": 1, "abgerechnet": 1, "angebot": 2, "anfrage": 2, "bewerbung": 3}
 LABEL = {1: "Fix", 2: "Anfrage", 3: "Bewerbung"}
 FEEDS = (
-    ("fix", 1, "Fix – verbindlich gebucht"),
+    ("fix", 1, "Fix"),
     ("anfragen", 2, "Fix + laufende Anfragen"),
     ("alle", 3, "Alles (inkl. unklare Bewerbungen)"),
 )
@@ -125,6 +125,37 @@ def _level_before_cancel(conn: sqlite3.Connection, gig_id: int) -> int:
         if m and m.group(1) in LEVEL:
             return LEVEL[m.group(1)]
     return 3
+
+
+AV_LABEL = {"yes": "zugesagt", "maybe": "mit Vorbehalt", "pending": "offen", "no": "kann nicht"}
+
+
+def lineup_of(conn: sqlite3.Connection, g: dict) -> list[dict]:
+    """Besetzung der aktiven Variante + Zusagen, NUR Rolle, Rufname (Spitzname) und Antwort – keine Gagen, keine Kontakte.
+
+    Dazu Personen, die zusätzlich angefragt sind (Vertretungen, Technik) – außer sie haben abgesagt.
+    """
+    av = {r["musician_id"]: r["status"] for r in
+          conn.execute("SELECT musician_id, status FROM availability WHERE gig_id = ?", (g["id"],))}
+    rows, seen = [], set()
+    if g["active_variant_id"]:
+        for r in conn.execute(
+                "SELECT li.role, li.musician_id, m.name, m.first_name FROM line_items li "
+                "LEFT JOIN musicians m ON m.id = li.musician_id "
+                "WHERE li.variant_id = ? AND li.kind = 'musician' ORDER BY li.sort_order, li.id",
+                (g["active_variant_id"],)):
+            if r["musician_id"] is None:
+                rows.append({"role": r["role"], "name": "", "status": "unbesetzt", "extra": False})
+                continue
+            seen.add(r["musician_id"])
+            rows.append({"role": r["role"], "name": r["name"], "status": av.get(r["musician_id"], ""), "extra": False})
+    for r in conn.execute(
+            "SELECT a.musician_id, a.status, m.name, m.first_name, m.role FROM availability a "
+            "JOIN musicians m ON m.id = a.musician_id WHERE a.gig_id = ? AND a.status != 'no' ORDER BY m.name",
+            (g["id"],)):
+        if r["musician_id"] not in seen:
+            rows.append({"role": r["role"], "name": r["name"], "status": r["status"], "extra": True})
+    return rows
 
 
 def collect(conn: sqlite3.Connection, today: str | None = None) -> list[dict]:
@@ -160,6 +191,8 @@ def collect(conn: sqlite3.Connection, today: str | None = None) -> list[dict]:
             "city": g["city"],
             "location": g["location"],
             "address": g["address"],
+            "tech_company": g["tech_company"],
+            "lineup": [] if cancelled else lineup_of(conn, g),
             "updated_at": g["updated_at"],
         })
     return out
@@ -251,6 +284,13 @@ def ics(entries: list[dict], feed: str, max_level: int, page_url: str) -> str:
             desc.append(f"Location: {e['location']}")
         if e["address"]:
             desc.append(f"Adresse: {e['address']}")
+        if e["tech_company"]:
+            desc.append(f"Technik: {e['tech_company']}")
+        if e["lineup"]:
+            desc.append("")
+            desc.append("Besetzung (" + _crew_count(e["lineup"]) + "):")
+            desc += [f"{x['role'] or '–'}: {x['name'] or 'offen'}{_av_suffix(x)}" for x in e["lineup"]]
+        desc.append("")
         desc.append(f"Alle Termine: {page_url}")
         lines += [
             "BEGIN:VEVENT",
@@ -305,10 +345,36 @@ def _card(e: dict) -> str:
                      f'rel="noopener noreferrer">{label} ↗</a>')
     note = f'<div class="note">{_esc(e["date_note"])}</div>' if e["date_note"] else ""
     loc = f'<div class="loc">{" · ".join(where)}</div>' if where else ""
+    if e["tech_company"]:
+        note = f'<div class="tech">Technik: {_esc(e["tech_company"])}</div>' + note
+    if e["lineup"]:
+        items = "".join(
+            f'<li class="{_esc(x["status"] or "none")}"><span class="r">{_esc(x["role"] or "–")}</span>'
+            f'<span class="n">{_esc(x["name"]) or "<i>offen</i>"}{" <small>angefragt</small>" if x["extra"] else ""}</span>'
+            f'<span class="s" title="{_esc(AV_LABEL.get(x["status"], ""))}">{_AV_ICON.get(x["status"], "")}</span></li>'
+            for x in e["lineup"])
+        note += (f'<details class="crew"><summary>Besetzung · {_esc(_crew_count(e["lineup"]))}</summary>'
+                 f'<ul>{items}</ul></details>')
     return (f'<li class="g {e["status"]}" data-level="{e["level"]}">{when}<div class="b">'
             f'<div class="t"><span class="badge {e["status"]}">{_esc(e["status_label"])}</span>'
             f'<h3>{_esc(e["title"])}</h3></div>'
             f'<div class="w">{_esc(e["city"]) or "Ort offen"}</div>{loc}{note}</div></li>')
+
+
+_AV_ICON = {"yes": "✓", "maybe": "!", "pending": "?", "no": "✕", "unbesetzt": "", "": ""}
+
+
+def _crew_count(lineup: list[dict]) -> str:
+    planned = [x for x in lineup if not x["extra"]]
+    yes = sum(1 for x in planned if x["status"] == "yes")
+    if not any(x["status"] for x in planned):
+        return f"{len(planned)} Personen geplant"
+    return f"{yes} von {len(planned)} zugesagt"
+
+
+def _av_suffix(x: dict) -> str:
+    lbl = AV_LABEL.get(x["status"], "")
+    return (f" ({lbl})" if lbl else "") + (" – zusätzlich angefragt" if x["extra"] else "")
 
 
 def _group_by_month(entries: list[dict]) -> str:
@@ -375,6 +441,16 @@ li.g.abgesagt{opacity:.6}li.g.abgesagt h3{text-decoration:line-through}
 .t h3{font-size:16px;font-weight:800;margin:0}
 .w{margin-top:2px}.loc{color:var(--mut);font-size:14px;margin-top:2px}.loc a{color:inherit}
 .note{font-size:13px;color:var(--mut);margin-top:4px}
+.tech{font-size:13px;color:var(--mut);margin-top:2px}
+details.crew{margin-top:8px;border-top:1px solid var(--line);padding-top:6px}
+details.crew>summary{cursor:pointer;font-size:12px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:#8a6d27}
+details.crew ul{list-style:none;margin:6px 0 0;padding:0;display:grid;gap:2px;font-size:14px}
+details.crew li{display:flex;gap:8px;align-items:baseline}
+details.crew .r{flex:0 0 92px;color:var(--mut);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.crew .n{flex:1}details.crew .n small{color:var(--mut);font-size:11px}
+details.crew .s{flex:0 0 18px;text-align:center;font-weight:800}
+details.crew li.yes .s{color:#2f7d44}details.crew li.maybe .s{color:#b07a12}details.crew li.pending .s{color:var(--mut)}
+details.crew li.no{opacity:.6}details.crew li.no .s{color:var(--ab)}
 .badge{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;padding:3px 7px;border-radius:3px;border:1px solid}
 .badge.fix{background:var(--acc);border-color:var(--acc);color:#fff}
 .badge.anfrage{border-color:var(--acc);color:#8a6d27}
@@ -384,6 +460,7 @@ details.past{margin-top:28px}details.past>summary{cursor:pointer;color:var(--acc
 letter-spacing:.08em;text-transform:uppercase}
 main>p.note{color:var(--on-dark-mut)}
 .legend{font-size:13px;color:var(--on-dark-mut);margin-top:30px;border-top:1px solid rgba(184,147,63,.4);padding-top:12px}
+.secret{margin:22px 0 0;text-align:center;font-weight:800;font-size:15px;line-height:1.4;color:#e05252}
 .hide{display:none!important}
 @media (display-mode:standalone){.install{display:none}}
 """
@@ -444,7 +521,8 @@ def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes]
         body.append(f'<details class="past"><summary>Vergangene Termine ({len(past)})</summary>{_group_by_month(past)}</details>')
     body.append('<p class="legend"><b>Fix</b> = gebucht · <b>Anfrage</b> = Veranstalter ist dran, noch nicht sicher · '
                 '<b>Bewerbung</b> = wir haben uns beworben, eher unwahrscheinlich – gern vormerken, nicht blocken · '
-                '<b>Abgesagt</b> = findet ohne uns statt.<br>Nur für die Band – Link bitte nicht weitergeben.</p>')
+                '<b>Abgesagt</b> = findet ohne uns statt.<br>Besetzung: ✓ zugesagt · ! mit Vorbehalt · ? noch offen · ✕ kann nicht.'
+                '</p><p class="secret">Nur für die Band –<br>Link bitte nicht weitergeben.</p>')
     css_link = '<link rel="stylesheet" href="theme/theme.css">' if "theme.css" in theme else ""
     return ("<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
@@ -544,7 +622,8 @@ def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str | bytes],
         ".htaccess": _ROOT_HTACCESS,
         f"{tok}/index.html": page(entries, base, stand, theme),
         f"{tok}/termine.json": json.dumps({"band": config.BAND_NAME, "stand": stand, "termine": [
-            {k: e[k] for k in ("date", "date_note", "status", "title", "city", "location", "address")} for e in entries]},
+            {k: e[k] for k in ("date", "date_note", "status", "title", "city", "location", "address", "tech_company",
+                               "lineup")} for e in entries]},
             ensure_ascii=False, indent=1) + "\n",
     }
     for f, lvl, _ in FEEDS:
