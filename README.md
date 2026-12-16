@@ -154,6 +154,8 @@ supplies recipients and text.
 | `BANDMANAGER_PUBLIC_URL` | – | Base URL of the shared gig calendar, e.g. `https://dates.example.org` (empty = feature off) |
 | `BANDMANAGER_FEED_PREFIX` | band name | Prefix in calendar entry titles, e.g. a short band acronym |
 | `BANDMANAGER_PUBLIC_SINCE` | – | Don't publish past gigs before this date (`yyyy-mm-dd`) |
+| `BANDMANAGER_PUBLIC_TITLE` | band name | Heading of the shared page, e.g. in your logo's spelling |
+| `BANDMANAGER_PUBLIC_THEME` | `$data/public-theme` | Optional folder with `logo.(svg\|png\|webp)`, `theme.css`, web fonts – copied next to the page, kept out of the repo |
 | `BANDMANAGER_PUBLIC_SSH` | – | Host side: SSH target of the web space (`user@host`) |
 | `BANDMANAGER_PUBLIC_REMOTE_DIR` | – | Host side: document root of the (sub)domain on the web space |
 
@@ -170,7 +172,8 @@ can be hidden (`published = 0`). Cancelled gigs stay in the feed as `[ABGESAGT]`
 `STATUS:CANCELLED`, so calendars update instead of silently dropping the entry;
 applications are `TRANSP:TRANSPARENT` (shown, but not blocking). The page is an installable
 PWA (manifest, icons, network-first service worker for offline viewing) with a short
-per-platform "add to home screen" guide.
+per-platform "add to home screen" guide. Branding (logo, fonts, accent colour via `--acc`)
+comes from an optional theme folder outside the repo.
 
 The app stays the single source of truth and can run on a machine that is not always on:
 the container writes a static mirror to `$BANDMANAGER_DATA/public/site/` whenever the

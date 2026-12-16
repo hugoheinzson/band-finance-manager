@@ -41,8 +41,24 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
-GENERATOR_VERSION = 2  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+GENERATOR_VERSION = 3  # hochzählen, wenn sich Seite/Feeds/Assets ändern
 ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
+# Überschrift der Seite (Default: Bandname), z. B. in der Schreibweise des Logos
+PUBLIC_TITLE = os.getenv("BANDMANAGER_PUBLIC_TITLE", "") or config.BAND_NAME
+# Optionales Theme außerhalb des Repos: logo.(svg|png|webp), theme.css, Schriften – wird nach <token>/theme/ kopiert
+_THEME_EXT = {".png", ".svg", ".webp", ".jpg", ".css", ".woff2", ".woff"}
+
+
+def theme_dir() -> Path:
+    return Path(os.getenv("BANDMANAGER_PUBLIC_THEME", db.DB_PATH.parent / "public-theme"))
+
+
+def theme_files() -> dict[str, bytes]:
+    d = theme_dir()
+    if not d.is_dir():
+        return {}
+    return {f.name: f.read_bytes() for f in sorted(d.iterdir())
+            if f.is_file() and f.suffix.lower() in _THEME_EXT and re.fullmatch(r"[A-Za-z0-9._-]+", f.name)}
 
 
 def public_dir() -> Path:
@@ -312,41 +328,63 @@ def _group_by_month(entries: list[dict]) -> str:
 
 
 _CSS = """
-:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1d1f;--mut:#6b6b70;--line:#e4e2dc;--acc:#8a5a00;
---fix:#1f7a3a;--fixbg:#e5f4e9;--anf:#8a5a00;--anfbg:#fbf0d9;--bew:#55557a;--bewbg:#ececf4;--ab:#a12a2a;--abbg:#f8e3e3}
-@media (prefers-color-scheme:dark){:root{--bg:#141416;--card:#1e1e21;--ink:#ececee;--mut:#9a9aa2;--line:#2e2e33;
---fixbg:#17301f;--fix:#7fd39a;--anfbg:#33280f;--anf:#f0c36a;--bewbg:#26263a;--bew:#b5b5e0;--abbg:#3a1a1a;--ab:#f09a9a}}
-*{box-sizing:border-box}body{margin:0;font:16px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
-background:var(--bg);color:var(--ink)}main{max-width:720px;margin:0 auto;padding:20px 16px 60px}
-header h1{font-size:24px;margin:8px 0 2px}header p{margin:0;color:var(--mut);font-size:14px}
-.subs{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin:18px 0}
-.subs h2{font-size:15px;margin:0 0 4px}.subs p{margin:0 0 10px;color:var(--mut);font-size:13px}
-.feeds{display:grid;gap:8px}.feed{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;padding:8px 0;border-top:1px solid var(--line)}
-.feed b{flex:1 1 180px;font-weight:600;font-size:14px}.feed a,.feed button{font:inherit;font-size:13px;padding:6px 10px;border-radius:8px;
-border:1px solid var(--line);background:var(--bg);color:var(--ink);text-decoration:none;cursor:pointer}
-.feed a.p{background:var(--ink);color:var(--bg);border-color:var(--ink)}
-.filters{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px}.filters button{font:inherit;font-size:13px;padding:6px 12px;border-radius:20px;
-border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}.filters button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
-h2.m{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin:22px 0 8px}
+:root{--bg:#0b0b0b;--panel:#151515;--card:#fff;--ink:#1a1a1a;--mut:#6d6d6d;--line:#e6e3dc;
+--acc:#b8933f;--acc-ink:#0b0b0b;--on-dark:#e9e6df;--on-dark-mut:#9b978e;--ab:#a33b3b}
+*{box-sizing:border-box}
+body{margin:0;font:300 16px/1.5 "Raleway",-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+background:var(--bg);color:var(--on-dark)}
+b,strong{font-weight:800}
+main{max-width:720px;margin:0 auto;padding:0 16px 60px}
+.top{position:relative;text-align:center;padding:30px 0 22px;overflow:hidden}
+.top::before,.top::after{content:"";position:absolute;height:1px;background:var(--acc);opacity:.75}
+.top::before{left:-16px;width:28%;top:38%}.top::after{right:-16px;width:28%;top:62%}
+.top .logo{display:block;width:132px;height:auto;margin:0 auto 12px}
+.top h1{margin:0;font-size:24px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
+.top .sub{margin:4px 0 0;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--on-dark-mut)}
+details.fold{background:var(--panel);border:1px solid rgba(184,147,63,.35);border-radius:6px;margin:0 0 10px}
+details.fold>summary{list-style:none;cursor:pointer;padding:12px 16px;font-weight:800;font-size:13px;letter-spacing:.08em;
+text-transform:uppercase;color:var(--acc);display:flex;align-items:center;gap:10px}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::after{content:"";margin-left:auto;width:7px;height:7px;border-right:2px solid;border-bottom:2px solid;
+transform:rotate(45deg) translateY(-2px);transition:transform .15s}
+details.fold[open]>summary::after{transform:rotate(-135deg) translateY(-2px)}
+.fold-body{padding:0 16px 14px;font-size:14px}
+.fold-body p{margin:0 0 10px;color:var(--on-dark-mut);font-size:13px}
+.fold-body h3{font-size:13px;letter-spacing:.06em;text-transform:uppercase;margin:12px 0 0;color:var(--on-dark)}
+.fold-body ol{margin:6px 0 4px;padding-left:22px}.fold-body li{margin:3px 0}
+.feed{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;padding:10px 0;border-top:1px solid rgba(255,255,255,.08)}
+.feed b{flex:1 1 180px;font-size:14px}
+.btn,.feed a,.feed button{font:inherit;font-weight:800;font-size:12px;letter-spacing:.06em;text-transform:uppercase;
+padding:8px 12px;border-radius:3px;border:1px solid var(--acc);background:transparent;color:var(--acc);text-decoration:none;cursor:pointer}
+.btn.p,.feed a.p{background:var(--acc);color:var(--acc-ink)}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin:18px 0 4px}
+.filters button{font:inherit;font-weight:800;font-size:12px;letter-spacing:.05em;text-transform:uppercase;padding:7px 12px;
+border-radius:20px;border:1px solid rgba(184,147,63,.6);background:transparent;color:var(--acc);cursor:pointer}
+.filters button[aria-pressed=true]{background:var(--acc);color:var(--acc-ink)}
+h2.m{display:flex;align-items:center;gap:12px;font-size:14px;font-weight:800;letter-spacing:.1em;text-transform:uppercase;
+color:var(--acc);margin:26px 0 10px}
+h2.m::after{content:"";flex:1;height:1px;background:var(--acc);opacity:.5}
 ul.list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
-li.g{display:flex;gap:14px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
-li.g.abgesagt{opacity:.65}li.g.abgesagt h3{text-decoration:line-through}
-.d{flex:0 0 46px;text-align:center;line-height:1.1}.d b{display:block;font-size:22px}.d span{display:block;font-size:12px;text-transform:uppercase;color:var(--mut)}
+li.g{display:flex;gap:14px;background:var(--card);color:var(--ink);border-radius:4px;padding:12px 14px;border-left:4px solid transparent}
+li.g.fix{border-left-color:var(--acc)}
+li.g.abgesagt{opacity:.6}li.g.abgesagt h3{text-decoration:line-through}
+.d{flex:0 0 46px;text-align:center;line-height:1.1}.d b{display:block;font-size:24px;color:var(--acc)}
+.d span{display:block;font-size:11px;font-weight:800;letter-spacing:.06em;text-transform:uppercase;color:var(--ink)}
 .d small{font-size:11px;color:var(--mut)}.d.open b{color:var(--mut)}
-.b{min-width:0;flex:1}.t{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.t h3{font-size:16px;margin:0}
-.w{font-weight:500;margin-top:2px}.loc{color:var(--mut);font-size:14px;margin-top:2px}.loc a{color:inherit}
+.b{min-width:0;flex:1}.t{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.t h3{font-size:16px;font-weight:800;margin:0}
+.w{margin-top:2px}.loc{color:var(--mut);font-size:14px;margin-top:2px}.loc a{color:inherit}
 .note{font-size:13px;color:var(--mut);margin-top:4px}
-.badge{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.04em;padding:2px 7px;border-radius:6px}
-.badge.fix{background:var(--fixbg);color:var(--fix)}.badge.anfrage{background:var(--anfbg);color:var(--anf)}
-.badge.bewerbung{background:var(--bewbg);color:var(--bew)}.badge.abgesagt{background:var(--abbg);color:var(--ab)}
-details{margin-top:26px}summary{cursor:pointer;color:var(--mut);font-size:14px}
-.legend{font-size:13px;color:var(--mut);margin-top:30px;border-top:1px solid var(--line);padding-top:12px}
+.badge{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em;padding:3px 7px;border-radius:3px;border:1px solid}
+.badge.fix{background:var(--acc);border-color:var(--acc);color:#fff}
+.badge.anfrage{border-color:var(--acc);color:#8a6d27}
+.badge.bewerbung{border-color:#b9b6ae;color:#77746c}
+.badge.abgesagt{border-color:var(--ab);color:var(--ab)}
+details.past{margin-top:28px}details.past>summary{cursor:pointer;color:var(--acc);font-weight:800;font-size:13px;
+letter-spacing:.08em;text-transform:uppercase}
+main>p.note{color:var(--on-dark-mut)}
+.legend{font-size:13px;color:var(--on-dark-mut);margin-top:30px;border-top:1px solid rgba(184,147,63,.4);padding-top:12px}
 .hide{display:none!important}
-.install{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin:0 0 18px}
-.install summary{color:var(--ink);font-weight:600;font-size:15px}
-.install ol{margin:8px 0 4px;padding-left:22px;font-size:14px}.install li{margin:3px 0}
-.install h3{font-size:14px;margin:12px 0 0}.install p{font-size:13px;color:var(--mut);margin:8px 0 0}
-.install .btn{font:inherit;font-size:14px;padding:8px 14px;border-radius:8px;border:0;background:var(--ink);color:var(--bg);cursor:pointer;margin-top:8px}
 @media (display-mode:standalone){.install{display:none}}
 """
 
@@ -371,7 +409,8 @@ if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{scope:
 """
 
 
-def page(entries: list[dict], base_url: str, stand: str) -> str:
+def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes] | None = None) -> str:
+    theme = theme or {}
     upcoming = [e for e in entries if e["date"] and not e["past"]]
     undated = [e for e in entries if not e["date"]]
     past = sorted((e for e in entries if e["past"]), key=lambda e: e["date"], reverse=True)
@@ -382,40 +421,46 @@ def page(entries: list[dict], base_url: str, stand: str) -> str:
         google = "https://calendar.google.com/calendar/r?cid=" + quote(webcal, safe="")
         feeds.append(f'<div class="feed"><b>{_esc(lbl[0].upper() + lbl[1:])}</b>'
                      f'<a class="p" href="{_esc(webcal)}">Abonnieren</a>'
-                     f'<a href="{_esc(google)}" target="_blank" rel="noopener noreferrer">Google Kalender</a>'
+                     f'<a href="{_esc(google)}" target="_blank" rel="noopener noreferrer">Google</a>'
                      f'<button type="button" data-copy="{_esc(https)}">Adresse kopieren</button></div>')
-    band = _esc(config.BAND_NAME)
-    body = [f'<header><h1>{band} – Termine</h1><p>Stand: {_esc(stand)} · nur für die Band, bitte nicht weitergeben</p></header>',
-            '<section class="subs"><h2>In den eigenen Kalender holen</h2>'
+    title = _esc(PUBLIC_TITLE)
+    logo = next((n for n in ("logo.svg", "logo.png", "logo.webp") if n in theme), None)
+    logo_html = f'<img class="logo" src="theme/{logo}" alt="{title}">' if logo else ""
+    body = [f'<header class="top">{logo_html}'
+            f'<h1>{title}</h1><p class="sub">Termine · Stand {_esc(stand)}</p></header>',
+            '<details class="fold"><summary>📅 In den eigenen Kalender</summary><div class="fold-body">'
             '<p>Einmal abonnieren – Änderungen, neue Termine und Absagen kommen dann von selbst. '
-            'Apple aktualisiert etwa stündlich, Google teils erst nach einigen Stunden.</p>'
-            f'<div class="feeds">{"".join(feeds)}</div></section>',
+            'Apple aktualisiert etwa stündlich, Google teils erst nach einigen Stunden. '
+            '„Fix + Anfragen“ ist für die meisten die richtige Wahl.</p>'
+            f'{"".join(feeds)}</div></details>',
+            _INSTALL,
             '<div class="filters" role="group" aria-label="Anzeigen">'
             '<button type="button" data-max="1">Nur fix</button>'
-            '<button type="button" data-max="2">+ Anfragen</button>'
-            '<button type="button" data-max="3">+ Bewerbungen</button></div>']
-    body.insert(1, _INSTALL)
+            '<button type="button" data-max="2">Mit Anfragen</button>'
+            '<button type="button" data-max="3">Alles</button></div>']
     body.append(_group_by_month(upcoming) if upcoming else '<p class="note">Gerade keine anstehenden Termine.</p>')
     if undated:
         body.append('<h2 class="m">Noch ohne festes Datum</h2><ul class="list">' + "".join(map(_card, undated)) + "</ul>")
     if past:
-        body.append(f"<details><summary>Vergangene Termine ({len(past)})</summary>{_group_by_month(past)}</details>")
+        body.append(f'<details class="past"><summary>Vergangene Termine ({len(past)})</summary>{_group_by_month(past)}</details>')
     body.append('<p class="legend"><b>Fix</b> = gebucht · <b>Anfrage</b> = Veranstalter ist dran, noch nicht sicher · '
                 '<b>Bewerbung</b> = wir haben uns beworben, eher unwahrscheinlich – gern vormerken, nicht blocken · '
-                '<b>Abgesagt</b> = findet ohne uns statt.</p>')
+                '<b>Abgesagt</b> = findet ohne uns statt.<br>Nur für die Band – Link bitte nicht weitergeben.</p>')
+    css_link = '<link rel="stylesheet" href="theme/theme.css">' if "theme.css" in theme else ""
     return ("<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\">"
             "<link rel=\"manifest\" href=\"manifest.webmanifest\">"
             "<link rel=\"icon\" href=\"icon-192.png\"><link rel=\"apple-touch-icon\" href=\"apple-touch-icon.png\">"
-            "<meta name=\"theme-color\" content=\"#B8862E\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\">"
+            "<meta name=\"theme-color\" content=\"#0b0b0b\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\">"
+            "<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black\">"
             "<meta name=\"mobile-web-app-capable\" content=\"yes\">"
             f"<meta name=\"apple-mobile-web-app-title\" content=\"{_esc(_short_name())}\">"
-            f"<title>{band} – Termine</title><style>{_CSS}</style></head><body><main>"
+            f"<title>{title} – Termine</title><style>{_CSS}</style>{css_link}</head><body><main>"
             + "".join(body) + f"</main><script>{_JS}</script></body></html>\n")
 
 
-_INSTALL = """<details class="install"><summary>📱 Als App aufs Handy legen</summary>
+_INSTALL = """<details class="fold install"><summary>📱 Als App aufs Handy</summary><div class="fold-body">
 <p>Dann liegt die Seite wie eine App auf dem Startbildschirm und zeigt den letzten Stand auch ohne Netz.
 Für Termine im eigenen Kalender trotzdem oben einmal <b>abonnieren</b> – am besten vorher, direkt im Browser.</p>
 <div data-os="ios"><h3>iPhone / iPad</h3><ol>
@@ -427,8 +472,8 @@ Für Termine im eigenen Kalender trotzdem oben einmal <b>abonnieren</b> – am b
 <li>Diese Seite in <b>Chrome</b> öffnen.</li>
 <li>Oben rechts auf <b>⋮</b> tippen.</li>
 <li><b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> wählen und bestätigen.</li></ol>
-<button type="button" class="btn hide" id="installBtn">Jetzt installieren</button></div>
-</details>"""
+<button type="button" class="btn p hide" id="installBtn">Jetzt installieren</button></div>
+</div></details>"""
 
 
 def _short_name() -> str:
@@ -437,9 +482,9 @@ def _short_name() -> str:
 
 def _manifest() -> str:
     return json.dumps({
-        "name": f"{config.BAND_NAME} – Termine", "short_name": _short_name(), "lang": "de",
+        "name": f"{PUBLIC_TITLE} – Termine", "short_name": _short_name(), "lang": "de",
         "start_url": "./", "scope": "./", "display": "standalone",
-        "background_color": "#f6f5f2", "theme_color": "#B8862E",
+        "background_color": "#0b0b0b", "theme_color": "#0b0b0b",
         "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
                   {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}],
     }, ensure_ascii=False, indent=1) + "\n"
@@ -491,19 +536,22 @@ def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str | bytes],
     tok = token()
     base = f"{PUBLIC_URL}/{tok}"
     entries = collect(conn)
+    theme = theme_files()
     files = {
         "robots.txt": "User-agent: *\nDisallow: /\n",
         # Marker: publish-public.sh löscht auf dem Webspace nur in Ordnern, die ihn tragen (oder leer sind)
         ".band-manager-mirror": "Von Band Manager erzeugt – Inhalt wird bei jedem Upload ersetzt.\n",
         "index.html": _ROOT_INDEX,
         ".htaccess": _ROOT_HTACCESS,
-        f"{tok}/index.html": page(entries, base, stand),
+        f"{tok}/index.html": page(entries, base, stand, theme),
         f"{tok}/termine.json": json.dumps({"band": config.BAND_NAME, "stand": stand, "termine": [
             {k: e[k] for k in ("date", "date_note", "status", "title", "city", "location", "address")} for e in entries]},
             ensure_ascii=False, indent=1) + "\n",
     }
     for f, lvl, _ in FEEDS:
         files[f"{tok}/{f}.ics"] = ics(entries, f, lvl, f"{base}/")
+    for name, data in theme.items():
+        files[f"{tok}/theme/{name}"] = data
     files[f"{tok}/manifest.webmanifest"] = _manifest()
     files[f"{tok}/sw.js"] = _service_worker(stand)
     for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
@@ -514,7 +562,8 @@ def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str | bytes],
 def _content_hash(conn: sqlite3.Connection) -> str:
     entries = collect(conn)
     # „past“ mitnehmen: am Tag nach einem Gig wandert er auf der Seite nach „vergangen“ → neu erzeugen
-    payload = json.dumps([GENERATOR_VERSION, token(), PUBLIC_URL, FEED_PREFIX, config.BAND_NAME, entries],
+    theme = {n: hashlib.sha256(b).hexdigest() for n, b in theme_files().items()}
+    payload = json.dumps([GENERATOR_VERSION, token(), PUBLIC_URL, FEED_PREFIX, config.BAND_NAME, PUBLIC_TITLE, theme, entries],
                          sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
@@ -546,12 +595,16 @@ def regenerate(force: bool = False) -> bool:
             tmp.write_text(content, encoding="utf-8")
         os.chmod(tmp, 0o644)
         tmp.replace(p)
+    # Theme-Dateien, die es nicht mehr gibt, lokal entfernen (rsync --delete zieht nach)
+    for f in site.glob("*/theme/*"):
+        if f"{f.parent.parent.name}/theme/{f.name}" not in files:
+            f.unlink()
     # Ordner alter Tokens entfernen (rsync --delete räumt sie dann auch auf dem Webspace weg)
     keep = {rel.split("/", 1)[0] for rel in files}
     for child in site.iterdir():
         if child.is_dir() and child.name not in keep:
             shutil.rmtree(child)
-    for d in [site, *[c for c in site.iterdir() if c.is_dir()]]:
+    for d in [site, *[c for c in site.rglob("*") if c.is_dir()]]:
         os.chmod(d, 0o755)
     sf.write_text(json.dumps({"hash": h, "stand": stand, "count": len(entries)}))
     # zuletzt: Signal an den Host (systemd .path-Unit) – direkt schreiben, kein rename
