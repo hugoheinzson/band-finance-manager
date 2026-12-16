@@ -168,7 +168,9 @@ description (`public_title` – never the internal title, which often holds clie
 town, location and address. Fees, contacts, organiser and notes stay internal. Each gig
 can be hidden (`published = 0`). Cancelled gigs stay in the feed as `[ABGESAGT]` /
 `STATUS:CANCELLED`, so calendars update instead of silently dropping the entry;
-applications are `TRANSP:TRANSPARENT` (shown, but not blocking).
+applications are `TRANSP:TRANSPARENT` (shown, but not blocking). The page is an installable
+PWA (manifest, icons, network-first service worker for offline viewing) with a short
+per-platform "add to home screen" guide.
 
 The app stays the single source of truth and can run on a machine that is not always on:
 the container writes a static mirror to `$BANDMANAGER_DATA/public/site/` whenever the

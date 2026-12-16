@@ -41,6 +41,8 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
+GENERATOR_VERSION = 2  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
 
 
 def public_dir() -> Path:
@@ -340,6 +342,12 @@ li.g.abgesagt{opacity:.65}li.g.abgesagt h3{text-decoration:line-through}
 details{margin-top:26px}summary{cursor:pointer;color:var(--mut);font-size:14px}
 .legend{font-size:13px;color:var(--mut);margin-top:30px;border-top:1px solid var(--line);padding-top:12px}
 .hide{display:none!important}
+.install{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 16px;margin:0 0 18px}
+.install summary{color:var(--ink);font-weight:600;font-size:15px}
+.install ol{margin:8px 0 4px;padding-left:22px;font-size:14px}.install li{margin:3px 0}
+.install h3{font-size:14px;margin:12px 0 0}.install p{font-size:13px;color:var(--mut);margin:8px 0 0}
+.install .btn{font:inherit;font-size:14px;padding:8px 14px;border-radius:8px;border:0;background:var(--ink);color:var(--bg);cursor:pointer;margin-top:8px}
+@media (display-mode:standalone){.install{display:none}}
 """
 
 _JS = """
@@ -352,6 +360,14 @@ btns.forEach(b=>b.addEventListener('click',()=>apply(+b.dataset.max)));
 let m=3;try{m=+(localStorage.getItem('termine-filter')||3)}catch(e){}apply(m);
 document.querySelectorAll('[data-copy]').forEach(b=>b.addEventListener('click',async()=>{
 try{await navigator.clipboard.writeText(b.dataset.copy);b.textContent='Kopiert ✓'}catch(e){prompt('Adresse kopieren:',b.dataset.copy)}}));
+const ua=navigator.userAgent,ios=/iPhone|iPad|iPod/.test(ua)||(/Macintosh/.test(ua)&&navigator.maxTouchPoints>1),andr=/Android/.test(ua);
+const inst=document.querySelector('.install');
+if(inst){const sec=inst.querySelector(ios?'[data-os=ios]':andr?'[data-os=android]':null);
+if(sec){inst.querySelectorAll('[data-os]').forEach(x=>x.classList.toggle('hide',x!==sec));}
+if(ios&&!/Safari/.test(ua)||/CriOS|FxiOS|EdgiOS/.test(ua)){inst.querySelector('[data-hint=safari]')?.classList.remove('hide')}}
+let deferred;window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferred=e;
+const b=document.querySelector('#installBtn');if(b){b.classList.remove('hide');b.onclick=async()=>{deferred.prompt();await deferred.userChoice;b.classList.add('hide')}}});
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js',{scope:'./'}).catch(()=>{});
 """
 
 
@@ -378,6 +394,7 @@ def page(entries: list[dict], base_url: str, stand: str) -> str:
             '<button type="button" data-max="1">Nur fix</button>'
             '<button type="button" data-max="2">+ Anfragen</button>'
             '<button type="button" data-max="3">+ Bewerbungen</button></div>']
+    body.insert(1, _INSTALL)
     body.append(_group_by_month(upcoming) if upcoming else '<p class="note">Gerade keine anstehenden Termine.</p>')
     if undated:
         body.append('<h2 class="m">Noch ohne festes Datum</h2><ul class="list">' + "".join(map(_card, undated)) + "</ul>")
@@ -389,8 +406,57 @@ def page(entries: list[dict], base_url: str, stand: str) -> str:
     return ("<!doctype html><html lang=\"de\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\">"
+            "<link rel=\"manifest\" href=\"manifest.webmanifest\">"
+            "<link rel=\"icon\" href=\"icon-192.png\"><link rel=\"apple-touch-icon\" href=\"apple-touch-icon.png\">"
+            "<meta name=\"theme-color\" content=\"#B8862E\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\">"
+            "<meta name=\"mobile-web-app-capable\" content=\"yes\">"
+            f"<meta name=\"apple-mobile-web-app-title\" content=\"{_esc(_short_name())}\">"
             f"<title>{band} – Termine</title><style>{_CSS}</style></head><body><main>"
             + "".join(body) + f"</main><script>{_JS}</script></body></html>\n")
+
+
+_INSTALL = """<details class="install"><summary>📱 Als App aufs Handy legen</summary>
+<p>Dann liegt die Seite wie eine App auf dem Startbildschirm und zeigt den letzten Stand auch ohne Netz.
+Für Termine im eigenen Kalender trotzdem oben einmal <b>abonnieren</b> – am besten vorher, direkt im Browser.</p>
+<div data-os="ios"><h3>iPhone / iPad</h3><ol>
+<li>Diese Seite in <b>Safari</b> öffnen.</li>
+<li>Unten (iPad: oben rechts) auf <b>Teilen</b> tippen – das Quadrat mit dem Pfeil nach oben.</li>
+<li>Nach unten scrollen, <b>„Zum Home-Bildschirm“</b> wählen, dann <b>„Hinzufügen“</b>.</li></ol>
+<p class="hide" data-hint="safari">Du bist gerade nicht in Safari: Link kopieren und in Safari öffnen. In Chrome auf dem iPhone geht es seit iOS 16.4 auch über Teilen → „Zum Home-Bildschirm“.</p></div>
+<div data-os="android"><h3>Android</h3><ol>
+<li>Diese Seite in <b>Chrome</b> öffnen.</li>
+<li>Oben rechts auf <b>⋮</b> tippen.</li>
+<li><b>„App installieren“</b> oder <b>„Zum Startbildschirm hinzufügen“</b> wählen und bestätigen.</li></ol>
+<button type="button" class="btn hide" id="installBtn">Jetzt installieren</button></div>
+</details>"""
+
+
+def _short_name() -> str:
+    return f"{FEED_PREFIX} Termine" if FEED_PREFIX and len(FEED_PREFIX) <= 6 else "Termine"
+
+
+def _manifest() -> str:
+    return json.dumps({
+        "name": f"{config.BAND_NAME} – Termine", "short_name": _short_name(), "lang": "de",
+        "start_url": "./", "scope": "./", "display": "standalone",
+        "background_color": "#f6f5f2", "theme_color": "#B8862E",
+        "icons": [{"src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+                  {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}],
+    }, ensure_ascii=False, indent=1) + "\n"
+
+
+def _service_worker(stamp: str) -> str:
+    # Netz zuerst (immer aktueller Stand), Cache nur als Rückfall ohne Empfang. ICS-Abos gehen nie über den Cache.
+    return f"""/* Termine – Service Worker ({stamp}) */
+const C='termine-v{GENERATOR_VERSION}';
+const SHELL=['./','manifest.webmanifest','icon-192.png','icon-512.png','apple-touch-icon.png'];
+self.addEventListener('install',e=>{{e.waitUntil(caches.open(C).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))}});
+self.addEventListener('activate',e=>{{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))}});
+self.addEventListener('fetch',e=>{{const u=new URL(e.request.url);
+if(e.request.method!=='GET'||u.origin!==location.origin||u.pathname.endsWith('.ics'))return;
+e.respondWith(fetch(e.request).then(r=>{{if(r.ok){{const cp=r.clone();caches.open(C).then(c=>c.put(e.request,cp))}}return r}})
+.catch(()=>caches.match(e.request,{{ignoreSearch:true}}).then(r=>r||caches.match('./'))))}});
+"""
 
 
 _ROOT_HTACCESS = """# Band Manager – Termin-Spiegel (generiert, nicht von Hand ändern)
@@ -398,12 +464,13 @@ Options -Indexes
 <IfModule mod_headers.c>
   Header always set X-Robots-Tag "noindex, nofollow"
   Header always set Referrer-Policy "no-referrer"
-  <FilesMatch "\\.(ics|json|html)$">
+  <FilesMatch "\\.(ics|json|html|js|webmanifest)$">
     Header set Cache-Control "no-cache, must-revalidate"
   </FilesMatch>
 </IfModule>
 AddType "text/calendar; charset=utf-8" .ics
 AddType "application/json; charset=utf-8" .json
+AddType "application/manifest+json; charset=utf-8" .webmanifest
 AddDefaultCharset utf-8
 """
 
@@ -420,7 +487,7 @@ def _state_file() -> Path:
     return public_dir() / "state.json"
 
 
-def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str], list[dict]]:
+def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str | bytes], list[dict]]:
     tok = token()
     base = f"{PUBLIC_URL}/{tok}"
     entries = collect(conn)
@@ -437,13 +504,18 @@ def build(conn: sqlite3.Connection, stand: str) -> tuple[dict[str, str], list[di
     }
     for f, lvl, _ in FEEDS:
         files[f"{tok}/{f}.ics"] = ics(entries, f, lvl, f"{base}/")
+    files[f"{tok}/manifest.webmanifest"] = _manifest()
+    files[f"{tok}/sw.js"] = _service_worker(stand)
+    for icon in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
+        files[f"{tok}/{icon}"] = (ASSETS / icon).read_bytes()
     return files, entries
 
 
 def _content_hash(conn: sqlite3.Connection) -> str:
     entries = collect(conn)
     # „past“ mitnehmen: am Tag nach einem Gig wandert er auf der Seite nach „vergangen“ → neu erzeugen
-    payload = json.dumps([token(), PUBLIC_URL, FEED_PREFIX, config.BAND_NAME, entries], sort_keys=True, ensure_ascii=False)
+    payload = json.dumps([GENERATOR_VERSION, token(), PUBLIC_URL, FEED_PREFIX, config.BAND_NAME, entries],
+                         sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()
 
 
@@ -468,7 +540,10 @@ def regenerate(force: bool = False) -> bool:
         p = site / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(content, encoding="utf-8")
+        if isinstance(content, bytes):
+            tmp.write_bytes(content)
+        else:
+            tmp.write_text(content, encoding="utf-8")
         os.chmod(tmp, 0o644)
         tmp.replace(p)
     # Ordner alter Tokens entfernen (rsync --delete räumt sie dann auch auf dem Webspace weg)
