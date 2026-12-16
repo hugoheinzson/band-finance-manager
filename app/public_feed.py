@@ -41,7 +41,7 @@ FEED_PREFIX = os.getenv("BANDMANAGER_FEED_PREFIX", "") or config.BAND_NAME  # Pr
 TZ = ZoneInfo(os.getenv("TZ", "Europe/Berlin"))
 # Vergangene Gigs vor diesem Datum nicht veröffentlichen (Altbestand ohne Angaben für Musiker). Leer = alle.
 PUBLIC_SINCE = os.getenv("BANDMANAGER_PUBLIC_SINCE", "")
-GENERATOR_VERSION = 6  # hochzählen, wenn sich Seite/Feeds/Assets ändern
+GENERATOR_VERSION = 7  # hochzählen, wenn sich Seite/Feeds/Assets ändern
 ASSETS = Path(__file__).resolve().parent / "public_assets"  # App-Icons (generisch, ohne Bandnamen)
 # Überschrift der Seite (Default: Bandname), z. B. in der Schreibweise des Logos
 PUBLIC_TITLE = os.getenv("BANDMANAGER_PUBLIC_TITLE", "") or config.BAND_NAME
@@ -401,12 +401,11 @@ body{margin:0;font:300 16px/1.5 "Raleway",-apple-system,BlinkMacSystemFont,"Sego
 background:var(--bg);color:var(--on-dark)}
 b,strong{font-weight:800}
 main{max-width:720px;margin:0 auto;padding:0 16px 60px}
-.top{position:relative;text-align:center;padding:30px 0 22px;overflow:hidden}
-.top::before,.top::after{content:"";position:absolute;height:1px;background:var(--acc);opacity:.75}
-.top::before{left:-16px;width:28%;top:38%}.top::after{right:-16px;width:28%;top:62%}
-.top .logo{display:block;width:132px;height:auto;margin:0 auto 12px}
-.top h1{margin:0;font-size:24px;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--acc)}
-.top .sub{margin:4px 0 0;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--on-dark-mut)}
+.top{display:flex;align-items:center;gap:12px;padding:12px 0 10px;margin-bottom:12px;border-bottom:1px solid rgba(184,147,63,.55)}
+.top .logo{flex:0 0 auto;width:52px;height:52px;object-fit:contain}
+.top .tt{min-width:0}
+.top h1{margin:0;font-size:19px;line-height:1.2;font-weight:800;letter-spacing:.1em;text-transform:uppercase;color:var(--acc)}
+.top .sub{margin:2px 0 0;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--on-dark-mut)}
 details.fold{background:var(--panel);border:1px solid rgba(184,147,63,.35);border-radius:6px;margin:0 0 10px}
 details.fold>summary{list-style:none;cursor:pointer;padding:12px 16px;font-weight:800;font-size:13px;letter-spacing:.08em;
 text-transform:uppercase;color:var(--acc);display:flex;align-items:center;gap:10px}
@@ -504,7 +503,7 @@ def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes]
     logo = next((n for n in ("logo.svg", "logo.png", "logo.webp") if n in theme), None)
     logo_html = f'<img class="logo" src="theme/{logo}" alt="{title}">' if logo else ""
     body = [f'<header class="top">{logo_html}'
-            f'<h1>{title}</h1><p class="sub">Termine · Stand {_esc(stand)}</p></header>',
+            f'<div class="tt"><h1>{title}</h1><p class="sub">Termine · Stand {_esc(stand)}</p></div></header>',
             '<details class="fold"><summary>📅 In den eigenen Kalender</summary><div class="fold-body">'
             '<p>Einmal abonnieren – Änderungen, neue Termine und Absagen kommen dann von selbst. '
             'Apple aktualisiert etwa stündlich, Google teils erst nach einigen Stunden. '
@@ -528,7 +527,8 @@ def page(entries: list[dict], base_url: str, stand: str, theme: dict[str, bytes]
             "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
             "<meta name=\"robots\" content=\"noindex,nofollow\"><meta name=\"referrer\" content=\"no-referrer\">"
             "<link rel=\"manifest\" href=\"manifest.webmanifest\">"
-            "<link rel=\"icon\" href=\"icon-192.png\"><link rel=\"apple-touch-icon\" href=\"apple-touch-icon.png\">"
+            + (f"<link rel=\"icon\" href=\"theme/{logo}\">" if logo else "<link rel=\"icon\" href=\"icon-192.png\">")
+            + "<link rel=\"apple-touch-icon\" href=\"apple-touch-icon.png\">"
             "<meta name=\"theme-color\" content=\"#0b0b0b\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\">"
             "<meta name=\"apple-mobile-web-app-status-bar-style\" content=\"black\">"
             "<meta name=\"mobile-web-app-capable\" content=\"yes\">"
