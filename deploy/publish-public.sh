@@ -80,8 +80,17 @@ esac
 
 # Nichts geändert seit dem letzten erfolgreichen Upload?
 MARK="$DATA_DIR/public-push.done"
-if [ "$FORCE" = 0 ] && [ -f "$MARK" ] && [ ! "$SITE/.stamp" -nt "$MARK" ] \
-   && python3 -c "import json,sys;sys.exit(0 if json.load(open(sys.argv[1])).get('ok') else 1)" "$STATUS" 2>/dev/null; then
+# Dann gar keinen Kontakt zum Webspace aufnehmen – auch nicht, wenn der letzte Versuch gescheitert ist: Die Marke
+# entsteht nur nach erfolgreichem Upload, der Webspace ist also auf dem aktuellen Stand.
+if [ "$FORCE" = 0 ] && [ -f "$MARK" ] && [ ! "$SITE/.stamp" -nt "$MARK" ]; then
+    python3 - "$STATUS" <<'PY' || true
+import json, sys, pathlib
+p = pathlib.Path(sys.argv[1])
+d = json.loads(p.read_text()) if p.exists() else {}
+if d.get("ok") is False:  # alte Störung ohne ausstehenden Upload nicht weiter als Fehler anzeigen
+    d.update(ok=True, at=d.get("last_ok") or d.get("at"), message="aktuell, kein Upload ausstehend", mailed=False)
+    p.write_text(json.dumps(d, ensure_ascii=False))
+PY
     exit 0
 fi
 
@@ -92,9 +101,12 @@ check=$(ssh "${SSH_OPTS[@]}" "$SSH_TARGET" "d='$REMOTE_DIR'; mkdir -p \"\$d\" &&
 [ "$check" = "OK" ] || fail "Zielordner $REMOTE_DIR ist nicht leer und kein Band-Manager-Spiegel – Upload abgebrochen"
 
 STAMP_BEFORE=$(cat "$SITE/.stamp")
+# Zeitstempel VOR dem Upload festhalten (touch -r = volle Genauigkeit; ganze Sekunden ließen den Spiegel immer neuer
+# wirken). Ändert er sich währenddessen, bleibt .stamp neuer als die Marke und der nächste Lauf lädt erneut hoch.
+touch -r "$SITE/.stamp" "$MARK.neu"
 out=$(rsync -rlt --delete --delay-updates --chmod=D755,F644 --exclude=.stamp -e "ssh ${SSH_OPTS[*]}" \
       "$SITE/" "$SSH_TARGET:$REMOTE_DIR/" 2>&1) || fail "rsync fehlgeschlagen: $out"
-touch -d "@$(stat -c %Y "$SITE/.stamp")" "$MARK" 2>/dev/null || touch "$MARK"
+mv -f "$MARK.neu" "$MARK"
 [ "$(cat "$SITE/.stamp")" = "$STAMP_BEFORE" ] || log "Spiegel hat sich während des Uploads geändert – nächster Lauf folgt über die .path-Unit"
 
 # Erreichbarkeit (rein informativ – solange die Subdomain fehlt, ist das kein Fehler)
